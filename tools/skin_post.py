@@ -109,7 +109,10 @@ def main():
     walk(tui)
 
     import gen_layout as G   # its ring settings, if any (the default: every page's rings take in names and readouts)
-    rings = qlink_rings.sized_rings(tui, kept, getattr(G, "QLINK_RING_FULL", None), getattr(G, "RING_EXTRA", None), layout_conf=_skin_layout())
+    if getattr(G, "QLINK_RINGS", True):   # (CTRL Brick: False, no Q-Link ring at all: every page keeps "0 0 0 0")
+        rings = qlink_rings.sized_rings(tui, kept, getattr(G, "QLINK_RING_FULL", None), getattr(G, "RING_EXTRA", None), layout_conf=_skin_layout())
+    else:
+        rings = 0
     follow = qlink_follow.follow(tui, kept, os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                  getattr(G, "QLINK_BUTTONS", None), getattr(G, "QLINK_FOLLOW_OFF", ()), layout_conf=_skin_layout())
     follow = sum(len(v) for c in follow.values() for v in c.values())

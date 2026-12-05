@@ -1,100 +1,100 @@
 # CTRL Brick
 
-An MPC plugin (MPC One, Live, X, Force: Gen 1 and Gen 2), built on [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins).
+An MPC plugin (MPC One, Live, X, Force: Gen 1 and Gen 2), built on [mpc-vst-plugins](https://github.com/open-mpc/mpc-vst-plugins):
+a loudness maximizer with one big knob.
 
-<!-- PluginTemplate: this README is both the template's guide and the new plugin's README. new_plugin.sh fills in the
-{{...}} names; replace this comment and "Making the plugin" with the plugin's own description once it is written. -->
+Maximum loudness. Zero unwanted distortion. CTRL Brick pushes your sound to the limit while preserving its clarity and character.
 
-## Starting a new plugin (in PluginTemplate)
+![CTRL Brick](docs/preview.png)
 
-```
-cd /home/ubuntu/Projects/MPC/PluginTemplate
-./new_plugin.sh "CTRL Echo" CtEc
-```
+## The controls
 
-This makes `../CTRL Echo/` in the house style, already working with the CTRL standard controls (below), fills in the names, generates its files, runs the tests and makes the first git commit. The second argument
-is the plugin's **UID**: 4 letters or digits, different for every plugin and never changed once released. The MPC and the
-installer recognise a plugin by its UID, so a new plugin with another one's UID would replace that plugin on the device.
-`new_plugin.sh` refuses UIDs it has already handed out (CTRL MixBus's `DjUS` included).
+Two pages: BRICK (the four knobs, one Q-Link bank: BRICK, INPUT, COLOR, OUTPUT on Q-Links 1 to 4) and UTILITY.
 
-Optional arguments: vendor (default `CTRL`) and GitHub owner (default `tonyalonsotech`).
-It derives the rest: `CTRL Echo` gets the repo and zip name `CTRL-Echo`, catalog id `ctrl-echo` and library `ctrl_echo.so`.
-
-## The CTRL standard controls (every effect has them)
-
-On the first page, MAIN:
-
-| Column | Controls, top to bottom | Behaves like CTRL MixBus |
+| Knob | Range | What it does |
 |---|---|---|
-| far left | IN and OUT meters with their dB numbers | IN after the input gain, OUT at the plugin's output |
-| first column (Q-Link bank A: IN GAIN, BASS FREQ, -, OUTPUT) | IN GAIN, BASS FREQ, BASS WIDTH ON/OFF (a tap switch, no Q-Link), OUTPUT | -inf..+24 dB (0 dB at 0.70); bass mono below 40..400 Hz, off at Init; output -inf..+12 dB (0 dB at 0.80) |
-| second and third columns (banks B, C) | the plugin's own, up to four each | more go on a second page |
+| BRICK | 0 to 55 (the bricks in the wall): 512 knob steps, one brick per 9.209 of them; the last 5 steps at each end count as the end | Drive into the maximizer, 0 to +30 dB; the compressor's ratio rises with it (1:1 to 50:1) |
+| INPUT | -inf to +24 dB, 0 dB at 0.70 | Level into the plugin |
+| COLOR | 0 to 100 % | Brightness (a high shelf and a presence bell before the clipper, half of it taken back after) and a little saturation |
+| OUTPUT | -inf to +12 dB, 0 dB at 0.80 | Output level. It sits before the limiter: down is a plain trim, up pushes the limiter (the output is 16-bit, so gain after the ceiling would clip) |
 
-The OUTPUT knob sits at the bottom of the first column, but in the sound it is still the last stage (after the plugin's own).
+Init (everything at its default: BRICK 0, COLOR 0, both gains 0 dB) passes the sound through untouched, 3.3 ms later.
 
-The code is the CTRL house library in `src/ctrl/` (CTRL MixBus's own DSP, renamed `ctrl_*`): `ctrl_simple` (gain, and the
-phase, width and balance stages for when a plugin wants them), `ctrl_bassmono`, `ctrl_taper` (knob ranges and their
-on-screen text), `ctrl_meter`, `ctrl_readout`. Init (the defaults) leaves the sound untouched.
+## The sound
 
-## The house style (keep these the same in every plugin)
+`src/engine/brick_dsp.c`, after the spec in `docs/source/brick.pdf` (local only):
 
-| What | Where |
-|---|---|
-| Colours | `tools/palette.py`, the only place colours are set |
-| Knobs | `art/knob_strip.png` and `art/knob_center_strip.png`: the knob with the user's dot ring round it (2026-11-29; `art/src/knob_dots_ring.png`, and for a control whose middle is "nothing", an EQ band or a pan, `knob_dots_centre.png` with a line at 12 o'clock), drawn from `art/knob_plain_strip.png` (no ring) by `tools/gen_knob_dots.py`; MANAGER's by `tools/mgr_knob.py`; drawn at radius 35 |
-| Meters | `art/meter*.png`, 3 dB LED steps with the red clip border (`tools/gen_meter_strip.py`), always the IN and OUT pair at the far left of a page |
-| dB numbers | `art/readout_*.png` under each meter pair (`tools/gen_readout_strip.py`, Titillium Web) |
-| Page layout | `tools/gen_layout.py`: up to three columns, each one a Q-Link bank of four controls stacked top to bottom |
-| Switches | `SW` parameters named `_on`, drawn as rounded square tap buttons reading ON (`art/switch_*.png`, `tools/gen_switch_art.py`; since 2026-11-12): a tap turns it on or off; on (bright, white letters) = the stage works, off (dimmed) = bypassed; labelled "... ON/OFF". Touchscreen only: never on a Q-Link ("-" in its place in the page's `qlinks` line) |
-| Control names | The page draws each knob's and switch's name itself (`knob()` / `switch()` in `tools/gen_layout.py`: `ns=0` plus a `text` line, Titillium Web SemiBold, where MPC's own label was), saying only what the control does ("THRESHOLD"). MPC's own label would show the VST parameter's name ("Comp Thresh"); that stays the parameter's name, for MPC's Q-Link and automation lists and the OLED screens, so make it stand on its own. House rule since 2026-11-11 (from CTRL Giant) |
-| Q-Link rings | MPC rings the Q-Link column in use (layout `qlink_bounds=column`); `tools/skin_post.py` sizes each ring around its knobs with their names and value readouts (`tools/qlink_rings.py`; `gen_layout.py` `QLINK_RING_FULL`, `RING_EXTRA` to add e.g. a column's button grid). MPC draws the ring over everything, open menus included (since 2026-11-13, from CTRL Giant) |
-| Q-Links follow the buttons | A tap on a button, option button or menu field selects its column's Q-Link bank, as a touch on a knob does (MPC's "Q-Link" tap action pointed at the column's first Q-Link control). `tools/qlink_follow.py`, from `tools/skin_post.py`: a control belongs to the nearest Q-Link column whose knobs stand left of it (or up to 120 px right of it, for controls centred under a knob); `gen_layout.py` `QLINK_BUTTONS` fixes a page where that picks wrong, `QLINK_FOLLOW_OFF` turns a page off (since 2026-11-13, from CTRL MixBus 2.1.5) |
-| Page pictures | optional: 1280 x 628 backgrounds with the panels and titles, as in `docs/style/` (CTRL MixBus's pages, for reference) |
+```
+in -> INPUT -> 25 Hz high-pass -> BRICK drive -> COLOR boost -> lookahead compressor -> 4x oversampled soft clipper
+   -> COLOR de-emphasis -> OUTPUT -> lookahead brickwall limiter (-0.3 dBFS) -> out
+```
 
-If you change the style itself, do it here in PluginTemplate first, then copy the changed files into each plugin.
+Tuned for clean loudness (1.0.4). A slow envelope (100 ms attack, 25 ms hold, 60 ms release) keeps steady sound under the
+clipper's knee and never moves within a cycle, so a steady tone at full BRICK comes out with about 0.5 % distortion; short hits
+(a kick's attack, a snare) go past it into the 4x oversampled clipper and are shaved there, which is where most of the loudness
+comes from. From 42 bricks a soft clip of the highs only (above 5 kHz) joins in, stronger up to 55. On a test beat at -15.5 LUFS
+(peaks -1 dBFS) every knob at maximum gives -4.9 LUFS (+10.6 dB), full BRICK alone -5.6. The brickwall limiter holds the ceiling
+(tested with +24 dB of input and +12 dB of OUTPUT). Latency: 147 samples (3.3 ms).
 
-### Skins (ASHEVILLE, BETA, MANAGER, OGRE)
+## The pages
 
-The released CTRL plugins carry several skins, picked from a SKIN menu in the UTILITY page's ABOUT bank (CTRL MixBus 2.2.1, CTRL Duck
-1.0.9, CTRL Giant 1.5.2; MANAGER since 2026-11-27, the user's request; OGRE, CTRL Ogre's look, in every plugin since 2026-11-29,
-an extra choice: MANAGER stays the default). This template's own pages are the house purple (BETA's look) and
-have no SKIN menu yet; the shared pieces are here so a new plugin can add them the way CTRL Duck does:
+The user's design (2026-12-04/05), its own cartoon look, not the house columns. `tools/gen_layout.py` places it;
+`tools/gen_brick_art.py` draws every picture into `art/` (Pillow only, under a minute; `--check` compares a stamp of the generators,
+the source pictures and the version; `--show DIR` draws both pages as MPC shows them).
 
-| Piece | What it does |
-|---|---|
-| `tools/ash_art.py` | The drawing of the ASHEVILLE look (CTRL DJ's: framed square buttons, brushed black banks with light grey title bars) and, with `use("manager")`, the MANAGER look (CTRL Manager's colours: dark blue page, panel-blue banks with a muted-purple border and title bar, flat rounded buttons, dimmed purple off and purple with white letters on), plus `recolour()` for display pictures and `swap()` for meters |
-| `tools/ogre_knob.py` | OGRE's knobs: a dark knurled cap in a silver ring, a white pointer, a ring of line markers (the knob at 86 % of the frame); `strip()` as mgr_knob's |
-| `art/src/ogre_bank_bg.png`, `art/src/ogre_page_bg.png` | OGRE's pictures: the banks (`ash_art` BANK_TEX) and the page behind them (PAGE_TEX, the user's cartoon) |
-| `tools/mgr_knob.py` | MANAGER's metal knobs: `strip("ring" | "plain" | "center")`, 128 frames of 78 x 78 (r = 35): brushed steel tinted grey-blue, a bevel lit from the top left, a soft shadow, a yellow pointer, a purple value ring |
-| `tools/skinset.py` | Called from `tools/skin_post.py`: builds every skin after the first from `layout_<skin>.conf`, runs the post-processing on each, merges them with the platform's `make_skinset.py` and keeps files two or more skins share once. The skins are `tools/gen_layout.py` `SKINS` (the first is the default) |
-| `src/ctrl/ctrl_skin.h` | The engine's SKIN menu: a pick copies that skin's `TUI.json` and Q-Links files up and names it in `Plugin Skins/ui.txt`; it shows once the project is reloaded; never saved in states or presets (needs vst.json `MODULE_SUBDIR` `"."`) |
+**BRICK**
 
-To add them (CTRL Duck's `tools/gen_layout.py`, `tools/gen_ash_art.py`, `src/engine/plugin.c` and `params.def` show every step): append
-`skin` (options ASHEVILLE, BETA, MANAGER) and `skin_note` (`-`, RELOAD) to `params.def`; give `gen_layout.py` a `configure(skin)`
-that points the art paths at `art/ash/` or `art/mgr/` and calls `ash_art.use()`, and write `layout.conf`, `layout_beta.conf` and
-`layout_manager.conf`; draw `art/ash/` and `art/mgr/` with a `gen_ash_art.py`; call `skinset.make()` at the end of `skin_post.py`.
-OGRE (2026-11-29): append OGRE to `skin`'s options and "ogre" to the engine's skin names (keep the fallback at MANAGER, index 2, not
-"the last skin"); in `gen_layout.py` add "ogre" to SKINS, an `_OGR` made from `_MGR` with `art/mgr/` -> `art/ogre/` (CTRL Duck's
-`_to_ogre()`), OGRE's renderer palette `OGR_P`, `ash_art.use("ogre")`, and its meters (`mgr_meters.sync(..., mgr_meters.OGRE_MAP)`,
-`rewrite(..., "art/ogre/")`); draw `art/ogre/` as `art/mgr/` with `ogre_knob` for the knobs. CTRL Duck shows every step.
+- **Far left and far right:** the IN meter (after INPUT) and the OUT meter (the plugin's output), stereo pairs of little bricks,
+  green to red, the top one with a red clip border; the peak in dB (held 1 s) under each.
+- **Left:** centred between the IN meter and the character (frame1's width: `gen_layout.py` `CHAR_X`), the big BRICK knob, after the user's example (`art/src/bigknob_example.png`): one tick per brick, lit up to the count,
+  the count under it. It is two display strips (`art/bigknob_a/b.png`: MPC draws a strip up to about 12288 px tall). An invisible
+  knob (r=59, the largest a knob strip can be) lies on its centre for touch and the Q-Link.
+- **Middle:** the character (`tools/brick_anim.py`), cut from the user's pictures `art/src/frame1.png`, `frame1_1..1_6.png`,
+  `frame2.png`, `frame3.png`. A wall grows in front of the builder a whole brick at a time: frame1 and the six
+  standing poses (smug to worried) up to 29 bricks, frame2 (scared) at 30 (seven full rows), frame3 at 55. The
+  standing poses are fitted to frame1's height, position and head and chest width (the user's frame1_1..1_6 are drawn wider). It is layered: the pose, one strip per
+  brick row (bottom first), and the top (frame3's hat and hands), each a display strip the engine sets (`plugin.c` `pictures()`;
+  `brick_anim.py --check-c` checks that both agree).
+- **Right:** centred between the character and the OUT meter, INPUT, COLOR and OUTPUT, each a different cartoon knob, a little broken (`tools/brick_knobs.py`), its name and value
+  under it.
+- **Behind everything:** the user's midground (`docs/Midbg.png`, steel pillars and a concrete floor; the BRICK page only) over the rainbow;
+  under it, an extremely dark blue page (COLOR 0) under two full-page rainbow layers whose opacities the engine sets
+  from COLOR (8 + 10 pictures giving about 70 shades, under 5 % apart, up to the full rainbow). MPC draws those layers over the
+  layout's own text, so every name, title and value is a picture of its own: outlined white text right on the rainbow.
 
-## Making the plugin
+**UTILITY:** both meters at the far left, then the three CTRL banks: MIX (DRY/WET, full wet at Init, and OUTPUT after everything, 0 dB at Init: Q-Link bank A), DSP (DSP LOAD,
+DSP PEAK, OVERLOADS, BUILD, RESET PEAK, as CTRL MultiBand's), ABOUT (the user's `docs/logo.png`, the name, the credit and the version: drawn from
+`vst.json`, so the art's stamp changes with it). No SKIN menu: the plugin is its own look.
 
-1. **Parameters:** `src/engine/params.def`. Add yours where it says "the plugin's own parameters", in the order they sit on
-   the screen. Keep the standard ones. Once released, only add new parameters at the end of the list; never reorder or
-   rename one.
-2. **Sound:** `src/engine/plugin.c`. Add your stages to the stage list between `S_BASS` and `S_OUT`, and a case for each
-   to `apply()`, `reset_stage()`, `run_dsp()` and `fmt()`. The bass width stage shows the pattern for a stage with an
-   ON/OFF switch (a click-free true bypass).
-3. **Pages:** `tools/gen_layout.py` `build()`: fill the second and third columns and give them titles (and add its keys to the page's
-   `qlinks` line), then `python3 tools/gen_params.py && python3 tools/gen_layout.py`.
-4. **Tests:** `tests/test_engine.c`, then `tests/run_tests.sh`.
-5. **Build for the MPC:** `tools/build_device.sh` (Docker). The first build writes `params.lock`; commit it.
-6. **Words:** `ABOUT.txt` (Plugin Manager's description), `CHANGELOG.md`, `catalog/<id>.json` (summary, tags).
+No Q-Link ring on any page, to keep them clean (`gen_layout.py` `QLINK_RINGS = False`: `tools/skin_post.py` skips
+`qlink_rings.py`).
 
-Needs Docker and Python 3 with Pillow. The mpc-vst-plugins checkout is found as `../mpc-vst-plugins` (or set `MPC_VST_PLUGINS`).
-`tools/build_device.sh` pins it to upstream 20f91bf (2026-11-13): a git checkout is checked out there, a plain download is
-checked by its content hash (`PIN_SUM`), and the build record says which.
+BRICK moves in 512 steps (the user's spec): on the wire it is a whole number 0..511 (`tools/gen_params.py` `STEPPED`: the wrapper's
+`"display": "int"` with `"nudge_pct": 1`), so each Q-Link event is one step; a fast spin or a drag sets it outright. MPC keeps its
+own value during a turn and stops sending at the end of its range, which can leave the knob up to 5 steps short of an end (1.0.2,
+with 4 %: 20 steps, stuck at 53 and at 2), so the engine counts the last 5 steps at each end as that end (0 and no drive, 55 and all
+of it). One brick per 9.209 steps, each appearing whole.
+
+Every display strip is taller than it is wide: MPC draws a wider strip as the whole picture shrunk into its box (found on the
+device with 1.0.1: the names doubled, the wall a thin column). The names repeat their picture, the brick rows and the top have
+blank frames after their own (`brick_anim.py` `ROW_FRAMES`, `TOP_FRAMES`), and `gen_layout.py` refuses a wider strip.
+
+The page redraws at most ten times a second (the platform polls the engine's display every 100 ms), so a fast knob turn skips
+steps; a slow one shows every brick and every shade.
+
+The pictures cost about 125 MB of the MPC's RAM when the plugin loads (the two rainbow layers are about 58 MB of it):
+`tools/mpc_mem.sh` measures it.
+
+## Building
+
+```
+python3 tools/gen_params.py && python3 tools/gen_layout.py && python3 tools/gen_brick_art.py
+tests/run_tests.sh
+tools/build_device.sh
+```
+
+Needs Docker (with QEMU binfmt for arm32/arm64) and Python 3 with Pillow. The mpc-vst-plugins checkout is found as
+`../mpc-vst-plugins` (or set `MPC_VST_PLUGINS`), pinned to upstream 20f91bf.
 
 ## Releasing
 
