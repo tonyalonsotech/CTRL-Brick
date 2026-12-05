@@ -2,12 +2,13 @@
   "name": "CTRL Brick",
   "vendor": "CTRL",
   "uid": "ctbk",
-  "version": 1010,
+  "version": 1100,
   "so": "ctrl_brick.so",
   "effect": true,
   "params": "params.json",
   "layout": "layout.conf",
   "presets": "presets.json",
+  "tile": "art/tile.png",
   "targets": [
     "armv7",
     "aarch64"
@@ -21,10 +22,10 @@
     "root": ".",
     "sources": [
       "src/engine/plugin.c",
-      "src/ctrl/ctrl_meter.c",
+      "src/engine/brick_dsp.c",
       "src/ctrl/ctrl_simple.c",
-      "src/ctrl/ctrl_bassmono.c",
-      "src/ctrl/ctrl_taper.c"
+      "src/ctrl/ctrl_taper.c",
+      "src/ctrl/ctrl_meter.c"
     ],
     "cflags": [
       "-Isrc/ctrl",

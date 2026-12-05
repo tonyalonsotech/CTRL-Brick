@@ -1,1 +1,1 @@
-CTRL Brick: one paragraph about the plugin, shown in Plugin Manager (the manifest's "about").
+Maximum loudness. Zero unwanted distortion. CTRL Brick pushes your sound to the limit while preserving its clarity and character.

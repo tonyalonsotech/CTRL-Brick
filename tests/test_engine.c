@@ -1,13 +1,15 @@
-/* test_engine.c -- the plugin through its real mpc_engine() interface (set_param / get_param / process), as the wrapper drives
- * it: defaults, parameter text, the "state" string MPC stores for presets and projects, the ON/OFF switch, meters and
- * display_rev, and the CTRL standard controls (input gain, bass width, output). Build/run: tests/run_tests.sh. Exit status 0 = all passed. Add a check for every parameter you add. */
+/* test_engine.c -- CTRL Brick through its real mpc_engine() interface (set_param / get_param / process), as the wrapper drives it,
+ * and its sound (brick_dsp.c) measured directly: Init leaves the sound untouched, the ceiling holds however hard it is driven, a
+ * steady tone stays clean at full BRICK, it gets louder, knob moves do not click, and the pictures follow the knobs.
+ * Build/run: tests/run_tests.sh. Exit status 0 = all passed. `tests/run_tests.sh fast` also prints the measurements. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "engine.h"
-#include "ctrl_meter.h"
 #include "ctrl_taper.h"
+#include "brick_dsp.h"
+#include "version.h"
 
 static int g_fail = 0, g_run = 0;
 #define CHECK(cond, ...) do { g_run++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -19,100 +21,282 @@ static const row_t ROWS[] = {
 #undef PRM
 };
 #define NROWS ((int)(sizeof ROWS / sizeof ROWS[0]))
+#define SEC 44100
 
 static const mpc_engine_t *E;
 static void setp(void *i, const char *k, const char *v) { E->set_param(i, k, v); }
+static void setf(void *i, const char *k, double v) { char b[32]; snprintf(b, sizeof b, "%.6f", v); setp(i, k, b); }
 static void gets_(void *i, const char *k, char *b, int n) { b[0] = 0; E->get_param(i, k, b, n); }
 static double getd(void *i, const char *k) { char b[64]; gets_(i, k, b, sizeof b); return atof(b); }
+static int frame(void *i, const char *k, int frames) { return (int)lround(getd(i, k) * (frames - 1)); }
 
-/* n frames of a stereo sine (`hz`, int16 peak `amp`; `anti` = right channel inverted, as an out-of-phase bass); returns the
- * output's peak over the last half of the run (after the gains have glided to their targets) */
-static int run_sine(void *i, double amp, double hz, int anti, int frames)
+static unsigned rng = 12345;
+static double rnd(void) { rng = rng * 1664525u + 1013904223u; return (double)(rng >> 8) / 16777216.0 * 2.0 - 1.0; }
+
+/* a mix to maximize: kick, snare, a bass line, hats; peaks near -1 dBFS */
+static void music(float *l, float *r, int n, double gain)
 {
-    static long pos = 0;
-    int16_t in[256], out[256];
-    int peak = 0;
-    for (int done = 0; done < frames; done += 128) {
-        for (int k = 0; k < 128; k++, pos++) {
-            int16_t x = (int16_t)lrint(amp * sin(2 * M_PI * hz * pos / 44100.0));
-            in[2 * k] = x; in[2 * k + 1] = anti ? (int16_t)-x : x;
-        }
-        E->process(i, in, out, 128);
-        if (done >= frames / 2) for (int k = 0; k < 256; k++) if (abs(out[k]) > peak) peak = abs(out[k]);
+    double bp = 0, kp = 0, lp = 0;
+    for (int i = 0; i < n; i++) {
+        double t = (double)i / SEC, beat = fmod(t, 0.5), bar = fmod(t, 1.0);
+        double kick = exp(-beat * 18.0) * sin(2 * M_PI * (50.0 + 90.0 * exp(-beat * 40.0)) * beat) * 0.75;
+        double sn = (bar > 0.5 && bar < 0.7) ? exp(-(bar - 0.5) * 25.0) * rnd() * 0.45 : 0.0;
+        double hat = exp(-fmod(t, 0.125) * 80.0) * rnd() * 0.12;
+        double f = (fmod(t, 2.0) < 1.0) ? 55.0 : 73.4;
+        bp += f / SEC; kp += 0.0;
+        double saw = 2.0 * (bp - floor(bp)) - 1.0;
+        lp += 0.05 * (saw - lp);                       /* a dull bass */
+        double bass = lp * 0.5;
+        double pad = 0.08 * (sin(2 * M_PI * 440.0 * t) + sin(2 * M_PI * 554.4 * t + 1) + sin(2 * M_PI * 659.3 * t + 2));
+        double m = (kick + sn + hat + bass + pad) * gain * 0.6;
+        l[i] = (float)m; r[i] = (float)(m * 0.97 + 0.03 * hat);
     }
-    return peak;
 }
-#define run_tone(i, amp, frames) run_sine(i, amp, 1000.0, 0, frames)
 
-int main(void)
+static double rms(const float *x, int n) { double a = 0; for (int i = 0; i < n; i++) a += (double)x[i] * x[i]; return sqrt(a / n); }
+static double peak(const float *x, int n) { double p = 0; for (int i = 0; i < n; i++) if (fabs(x[i]) > p) p = fabs(x[i]); return p; }
+
+/* a steady sine through the dsp at these settings; returns the distortion (residual after fitting the sine, all harmonics and
+ * noise) relative to the sine, in percent, over the last second */
+static double thd(float brick, float color, float out_db, double hz, double amp, double *out_rms)
 {
+    static brick_dsp_t d;
+    brick_init(&d, SEC);
+    brick_set(&d, brick, color, out_db, 0.0f);
+    brick_settle(&d);
+    int n = 3 * SEC;
+    static float l[3 * SEC], r[3 * SEC];
+    for (int i = 0; i < n; i++) l[i] = r[i] = (float)(amp * sin(2 * M_PI * hz * i / SEC));
+    for (int i = 0; i < n; i += 128) brick_process(&d, l + i, r + i, n - i < 128 ? n - i : 128);
+    const float *y = l + 2 * SEC;
+    double ss = 0, sc = 0, c2 = 0, s2 = 0, cs = 0;
+    for (int i = 0; i < SEC; i++) {
+        double ph = 2 * M_PI * hz * (i + 2 * SEC) / SEC, sv = sin(ph), cv = cos(ph);
+        ss += y[i] * sv; sc += y[i] * cv; s2 += sv * sv; c2 += cv * cv; cs += sv * cv;
+    }
+    double a = ss / s2, b = sc / c2, res = 0, fund = 0;
+    for (int i = 0; i < SEC; i++) {
+        double ph = 2 * M_PI * hz * (i + 2 * SEC) / SEC, f = a * sin(ph) + b * cos(ph);
+        fund += f * f; res += (y[i] - f) * (y[i] - f);
+    }
+    if (out_rms) *out_rms = rms(y, SEC);
+    return 100.0 * sqrt(res / fund);
+}
+
+int main(int argc, char **argv)
+{
+    int verbose = argc > 1 && argv[1][0];
     E = mpc_engine();
     CHECK(E && E->create && E->process && E->set_param && E->get_param, "engine table");
     void *s = E->create(NULL);
     char b[4096];
-    const int SEC = 44100;
 
     printf("defaults\n");
     for (int k = 0; k < NROWS; k++)
         if (strcmp(ROWS[k].kind, "METER")) CHECK(fabs(getd(s, ROWS[k].key) - ROWS[k].def) < 1e-9, "%s default", ROWS[k].key);
-    gets_(s, "in_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "in_gain default reads +0.0 dB, got %s", b);
-    gets_(s, "out_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "out_gain default reads +0.0 dB, got %s", b);
-    gets_(s, "bm_on_display", b, sizeof b); CHECK(!strcmp(b, "Off"), "bass width starts Off, got %s", b);
-    gets_(s, "bm_freq_display", b, sizeof b); CHECK(strstr(b, "Hz") != NULL, "bass freq reads in Hz, got %s", b);
+    gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "0"), "brick reads 0, got %s", b);
+    gets_(s, "in_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "input reads +0.0 dB, got %s", b);
+    gets_(s, "color_display", b, sizeof b); CHECK(strstr(b, "0") && strstr(b, "%"), "color reads a percentage, got %s", b);
+    gets_(s, "out_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "output reads +0.0 dB, got %s", b);
+    CHECK(frame(s, "kv_in_i", 87) == 62 && frame(s, "kv_in_d", 11) == 0 && frame(s, "kv_out_i", 87) == 62, "the gain pictures read 0.0 dB");
+    CHECK(frame(s, "in_db_i", 87) == 0 && frame(s, "in_db_t", 11) == 10, "the IN number reads -inf before any sound");
 
-    printf("the standard chain\n");
-    int p = run_tone(s, 10000, SEC / 2);
-    CHECK(abs(p - 10000) <= 2, "Init is transparent: peak %d", p);
-    p = run_sine(s, 10000, 50.0, 1, SEC);
-    CHECK(p > 9900, "bass width off: an out-of-phase 50 Hz bass passes, peak %d", p);
-    setp(s, "bm_on", "1");
-    p = run_sine(s, 10000, 50.0, 1, SEC);
-    CHECK(p < 1000, "bass width on: the out-of-phase bass is made mono (cancels), peak %d", p);
-    p = run_sine(s, 10000, 5000.0, 1, SEC / 2);
-    CHECK(p > 9500, "bass width on: highs keep their stereo, peak %d", p);
-    setp(s, "bm_on", "0.3");                                 /* a switch below 0.5 is off */
-    gets_(s, "bm_on_display", b, sizeof b); CHECK(!strcmp(b, "Off"), "switch at 0.3 reads Off, got %s", b);
+    printf("the brick count and the pictures (one brick per 9.209 knob steps)\n");
+    enum { POSE_N = 9, SCARED = 8 };
+    setp(s, "brick", "277"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "30"), "step 277 = 30, got %s", b);
+    CHECK(frame(s, "anim_pose", POSE_N) == SCARED, "30 bricks: the scared pose");
+    static const int ROW_N[7] = { 4, 5, 4, 5, 4, 4, 4 };
+    for (int k = 1; k <= 7; k++) { char key[24]; snprintf(key, sizeof key, "anim_row%02d", k); CHECK(frame(s, key, 12) == ROW_N[k - 1], "30 bricks: row %d full", k); }
+    CHECK(getd(s, "anim_row08") == 0.0, "30 bricks: row 8 empty");
+    CHECK(frame(s, "bigknob_a", 29) == 0 && frame(s, "bigknob_b", 29) == 3, "30 bricks: the knob's second strip, frame 3");
+    CHECK(frame(s, "kv_brick", 56) == 30, "30 bricks: the value picture");
+    setp(s, "brick", "276"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "29"), "step 276 = 29, got %s", b);
+    CHECK(frame(s, "anim_pose", POSE_N) == 7 && frame(s, "anim_row07", 12) == 3 && getd(s, "anim_row08") == 0.0,
+          "29 bricks: the last standing pose, row 7 three bricks");
+    CHECK(frame(s, "bigknob_a", 29) == 0 && frame(s, "bigknob_b", 29) == 2, "29 bricks: knob strip b frame 2");
+    setp(s, "brick", "33");
+    CHECK(frame(s, "anim_pose", POSE_N) == 1 && frame(s, "anim_row01", 12) == 3, "3 bricks: still frame1, three bricks");
+    setp(s, "brick", "37");
+    CHECK(frame(s, "anim_pose", POSE_N) == 2 && frame(s, "anim_row01", 12) == 4, "4 bricks: the second pose, row 1 full");
+    setf(s, "brick", 0.0);
+    CHECK(frame(s, "anim_pose", POSE_N) == 1 && getd(s, "anim_row01") == 0.0 && getd(s, "anim_top") == 0.0, "0 bricks: frame1");
+    CHECK(frame(s, "bigknob_a", 29) == 1 && frame(s, "bigknob_b", 29) == 0, "0 bricks: knob strip a frame 1");
+    setp(s, "brick", "505"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "54"), "step 505 = 54, got %s", b);
+    setp(s, "brick", "506"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "55"), "step 506 = 55 (the top 5 steps count as the top), got %s", b);
+    setp(s, "brick", "9"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "0"), "step 9 = 0, got %s", b);
+    setp(s, "brick", "10"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "1"), "step 10 = 1 (9.209 steps a brick), got %s", b);
+    setp(s, "brick", "511"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "55") && getd(s, "brick") == 511.0, "top step 511 = 55, got %s", b);
+    CHECK(frame(s, "anim_pose", POSE_N) == 0 && frame(s, "anim_top", 4) == 1 && getd(s, "anim_row13") == 0.0 && frame(s, "anim_row12", 12) == 4,
+          "55 bricks: frame3 (the top layer, no pose, row 13 under it hidden)");
+    setp(s, "brick", "498");
+    CHECK(frame(s, "anim_pose", POSE_N) == SCARED && frame(s, "anim_row13", 12) == 3 && getd(s, "anim_top") == 0.0, "54 bricks: row 13 three");
+    CHECK(frame(s, "kv_brick", 56) == 54, "54 bricks: the value picture");
+    unsigned rev0 = (unsigned)getd(s, "display_rev");
+    setf(s, "color", 1.0);
+    CHECK(frame(s, "bg_a", 8) == 7 && frame(s, "bg_b", 10) == 0 && (unsigned)getd(s, "display_rev") != rev0,
+          "COLOR full: the opaque rainbow, display_rev moved");
+    double worst = 0;
+    for (int k = 1; k < 97; k++) {                             /* the rainbow's opacity follows COLOR closely */
+        setf(s, "color", k / 100.0);
+        double u = frame(s, "bg_a", 8) + frame(s, "bg_b", 10) / 10.0, t = 1.0 - pow(0.605963, u);
+        if (fabs(t - k / 100.0) > worst) worst = fabs(t - k / 100.0);
+    }
+    CHECK(worst < 0.03, "COLOR 1..96 %%: the two layers within %.3f of it", worst);
+    setf(s, "color", 0.5);
+    CHECK(frame(s, "kv_color", 101) == 50, "COLOR 50 %%: the value picture");
+    int last = -1, mono = 1;
+    for (int k = 0; k <= 511; k++) { int c; setf(s, "brick", k); gets_(s, "brick_display", b, sizeof b); c = atoi(b); if (c < last) mono = 0; last = c; }
+    CHECK(mono && last == 55, "the count only rises over the 512 steps");
 
-    char v[32];
-    snprintf(v, sizeof v, "%.6f", ctrl_taper_gain_n_from_db(-6.0f, CTRL_IN_N0, CTRL_IN_MAX_DB));
-    setp(s, "in_gain", v);
-    p = run_tone(s, 10000, SEC / 2);
-    CHECK(abs(p - 5012) <= 30, "in gain -6 dB: peak %d", p);
-    double in6 = getd(s, "m_in_l");
-    setp(s, "in_gain", "0.7");
-    snprintf(v, sizeof v, "%.6f", ctrl_taper_gain_n_from_db(-6.0f, CTRL_OUT_N0, CTRL_OUT_MAX_DB));
-    setp(s, "out_gain", v);
-    p = run_tone(s, 10000, SEC / 2);
-    CHECK(abs(p - 5012) <= 30, "output -6 dB: peak %d", p);
-    CHECK(getd(s, "m_in_l") > in6 && getd(s, "m_out_l") < getd(s, "m_in_l"), "IN meter after the input gain, OUT after the output");
-    setp(s, "in_gain", "0");
-    run_tone(s, 10000, SEC / 2);
-    gets_(s, "in_gain_display", b, sizeof b); CHECK(!strcmp(b, "-inf dB"), "in gain at 0 reads -inf dB, got %s", b);
-    CHECK(run_tone(s, 10000, SEC / 2) == 0, "in gain at 0 is silent");
+    printf("meters\n");
+    {
+        setf(s, "brick", 0.0); setf(s, "color", 0.0);
+        static int16_t in[2 * SEC / 2], out[2 * SEC / 2];
+        for (int i = 0; i < SEC / 2; i++) in[2 * i] = in[2 * i + 1] = (int16_t)lrint(16384.0 * sin(2 * M_PI * 1000.0 * i / SEC));
+        unsigned r0 = (unsigned)getd(s, "display_rev");
+        E->process(s, in, out, SEC / 2);
+        CHECK(frame(s, "m_in_l", 21) == 18 && frame(s, "m_in_r", 21) == 18, "IN at -6 dBFS: 18 of 20 bricks lit (%d)", frame(s, "m_in_l", 21));
+        CHECK(frame(s, "in_db_i", 87) == 55 && frame(s, "in_db_t", 11) == 0, "IN number reads -6.0 dB");
+        CHECK(frame(s, "m_out_l", 21) == 18 && frame(s, "out_db_i", 87) == 55, "OUT at Init: the same");
+        CHECK((unsigned)getd(s, "display_rev") != r0, "the meters moved display_rev");
+        gets_(s, "dsp_load_display", b, sizeof b); CHECK(strchr(b, '%') != NULL, "DSP LOAD reads %s", b);
+        gets_(s, "build_display", b, sizeof b); CHECK(strstr(b, PLUGIN_VERSION_TEXT) != NULL, "BUILD reads %s", b);
+        setp(s, "diag_rst", "1");
+        gets_(s, "overloads_display", b, sizeof b); CHECK(!strcmp(b, "0"), "RESET PEAK clears OVERLOADS (%s)", b);
+    }
 
     printf("state\n");
-    setp(s, "in_gain", "0.25");
-    setp(s, "bm_on", "1");
-    int n = E->get_param(s, "state", b, sizeof b);
-    CHECK(n > 0 && strstr(b, "in_gain=250000;") && strstr(b, "bm_on=1000000;") && !strstr(b, "m_in_l"), "state: %s", b);
+    setp(s, "brick", "153"); setf(s, "color", 0.6); setf(s, "in_gain", 0.75); setf(s, "out_gain", 0.7);
+    gets_(s, "state", b, sizeof b);
     void *t = E->create(NULL);
     setp(t, "state", b);
-    CHECK(fabs(getd(t, "in_gain") - 0.25) < 1e-6 && getd(t, "bm_on") == 1.0, "state round trip");
-    setp(t, "state", "somebody-else:1;in_gain=1;");          /* not ours: ignored */
-    CHECK(fabs(getd(t, "in_gain") - 0.25) < 1e-6, "a foreign state is ignored");
-    char st[64]; snprintf(st, sizeof st, "%.*s", (int)(strchr(b, ';') - b + 1), b);
-    strcat(st, "in_gain=500000;nosuch=3;");                  /* missing keys -> default, unknown keys skipped */
-    setp(t, "state", st);
-    CHECK(fabs(getd(t, "in_gain") - 0.5) < 1e-6 && getd(t, "bm_on") == 0.0, "partial state: %s", st);
-
-    printf("display_rev\n");
-    unsigned r0 = (unsigned)getd(t, "display_rev");
-    run_tone(t, 10000, 4096);
-    CHECK((unsigned)getd(t, "display_rev") != r0, "a moving meter bumps display_rev");
-    CHECK(getd(t, "in_db_i") > 0.0 && getd(t, "out_db_i") > 0.0, "the dB readouts have a value");
-
+    CHECK(getd(t, "brick") == 153.0 && fabs(getd(t, "color") - 0.6) < 1e-6 && fabs(getd(t, "in_gain") - 0.75) < 1e-6
+          && fabs(getd(t, "out_gain") - 0.7) < 1e-6, "state round trip: %s", b);
+    CHECK(frame(t, "anim_row04", 12) == frame(s, "anim_row04", 12), "state: the pictures follow");
+    CHECK(!strstr(b, "kv_") && !strstr(b, "dsp_") && !strstr(b, "m_in") && !strstr(b, "diag"), "state: only the knobs");
     E->destroy(t);
     E->destroy(s);
+
+    printf("Init leaves the sound untouched\n");
+    s = E->create(NULL);
+    {
+        int n = SEC / 2;
+        int16_t *in = calloc((size_t)n * 2, sizeof *in), *out = calloc((size_t)n * 2, sizeof *out);
+        for (int i = 0; i < 2 * n; i++) in[i] = (int16_t)lrint(rnd() * 32000.0);
+        for (int i = 0; i < n; i += 128) E->process(s, in + 2 * i, out + 2 * i, n - i < 128 ? n - i : 128);
+        int bad = 0;
+        for (int i = BRICK_LATENCY; i < n; i++)
+            if (out[2 * i] != in[2 * (i - BRICK_LATENCY)] || out[2 * i + 1] != in[2 * (i - BRICK_LATENCY) + 1]) bad++;
+        CHECK(bad == 0, "Init: the output is the input, %d samples later (%.1f ms), bit for bit: %d differ", BRICK_LATENCY,
+              1000.0 * BRICK_LATENCY / SEC, bad);
+        free(in); free(out);
+    }
+    E->destroy(s);
+
+    printf("MIX: DRY/WET and OUTPUT\n");
+    s = E->create(NULL);
+    {
+        int n = SEC;
+        int16_t *in = calloc((size_t)n * 2, sizeof *in), *out = calloc((size_t)n * 2, sizeof *out);
+        for (int i = 0; i < 2 * n; i++) in[i] = (int16_t)lrint(rnd() * 20000.0);
+        setp(s, "brick", "511"); setf(s, "color", 1.0); setf(s, "dry_wet", 0.0);
+        for (int i = 0; i < n; i += 128) E->process(s, in + 2 * i, out + 2 * i, n - i < 128 ? n - i : 128);
+        int bad = 0;
+        for (int i = n / 2; i < n; i++)
+            if (out[2 * i] != in[2 * (i - BRICK_LATENCY)] || out[2 * i + 1] != in[2 * (i - BRICK_LATENCY) + 1]) bad++;
+        CHECK(bad == 0, "DRY/WET fully dry, BRICK and COLOR full: the input, %d samples later, bit for bit: %d differ", BRICK_LATENCY, bad);
+        gets_(s, "dry_wet_display", b, sizeof b); CHECK(strstr(b, "0") && strstr(b, "%"), "DRY/WET reads %s", b);
+        setf(s, "dry_wet", 1.0); setf(s, "post_out", 0.0);
+        for (int i = 0; i < n; i += 128) E->process(s, in + 2 * i, out + 2 * i, n - i < 128 ? n - i : 128);
+        int loud = 0;
+        for (int i = n / 2; i < 2 * n; i++) if (out[i]) loud++;
+        CHECK(loud == 0, "OUTPUT at -inf: silence after everything (%d samples not)", loud);
+        CHECK(frame(s, "kv_pout_i", 87) == 0 && frame(s, "kv_mix", 101) == 100, "MIX value pictures: -inf and 100 %%");
+        setf(s, "post_out", 0.8); gets_(s, "post_out_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "OUTPUT reads %s", b);
+        free(in); free(out);
+    }
+    E->destroy(s);
+
+    printf("the ceiling holds\n");
+    {
+        static brick_dsp_t d;
+        int n = 6 * SEC;
+        static float l[6 * SEC], r[6 * SEC];
+        const float drives[] = { 0.5f, 1.0f };
+        const float outs[] = { 0.0f, 12.0f };
+        for (int a = 0; a < 2; a++) for (int o = 0; o < 2; o++) {
+            brick_init(&d, SEC);
+            brick_set(&d, drives[a], 1.0f, outs[o], 24.0f);
+            brick_settle(&d);
+            music(l, r, n, 15.8);                                   /* INPUT +24 dB */
+            for (int i = 0; i < n; i++) { if (i % 9000 < 3) l[i] = r[i] = (i & 1) ? 16.0f : -16.0f; }   /* and clicks */
+            for (int i = 0; i < n; i += 128) brick_process(&d, l + i, r + i, n - i < 128 ? n - i : 128);
+            double p = fmax(peak(l, n), peak(r, n));
+            CHECK(p <= BRICK_CEIL + 1e-6 && d.safety == 0, "BRICK %.1f, OUTPUT +%g dB, INPUT +24 dB: peak %.4f (ceiling %.4f), "
+                  "last-resort clamp %lu", drives[a], outs[o], p, BRICK_CEIL, d.safety);
+        }
+    }
+
+    printf("a steady tone stays clean\n");
+    {
+        double o, t1 = thd(1.0f, 0.0f, 0.0f, 1000.0, 0.5, &o);
+        if (verbose) printf("  thd: 1k full %.3f%%, ", t1);
+        CHECK(t1 < 1.0, "BRICK full, 1 kHz at -6 dBFS: distortion %.3f %% (out %.1f dBFS rms)", t1, 20 * log10(o));
+        double t2 = thd(1.0f, 0.0f, 0.0f, 60.0, 0.7, &o);
+        CHECK(t2 < 1.0, "BRICK full, 60 Hz at -3 dBFS: distortion %.3f %% (out %.1f dBFS rms)", t2, 20 * log10(o));
+        double t3 = thd(1.0f, 1.0f, 0.0f, 1000.0, 0.9, &o);
+        CHECK(t3 < 1.5, "BRICK and COLOR full, 1 kHz at -1 dBFS: distortion %.3f %% (out %.1f dBFS rms)", t3, 20 * log10(o));
+        double t4 = thd(0.5f, 0.0f, 0.0f, 100.0, 0.5, &o);
+        CHECK(t4 < 0.5, "BRICK half, 100 Hz at -6 dBFS: distortion %.3f %%", t4);
+        if (verbose) printf("60 Hz full %.3f%%, 1k+COLOR %.3f%%, 100 Hz half %.3f%%\n", t2, t3, t4);
+        double t5 = thd(1.0f, 0.0f, 12.0f, 1000.0, 0.5, &o);
+        CHECK(t5 < 1.0, "BRICK full, OUTPUT +12 dB (into the limiter), 1 kHz: distortion %.3f %%", t5);
+    }
+
+    printf("louder\n");
+    {
+        static brick_dsp_t d;
+        int n = 8 * SEC;
+        static float l[8 * SEC], r[8 * SEC], l0[8 * SEC];
+        music(l0, r, n, 1.0);
+        double in_rms = rms(l0 + 2 * SEC, 6 * SEC), in_pk = peak(l0, n), prev = -1e9;
+        if (verbose) printf("  in: peak %.1f dBFS, rms %.1f dBFS\n", 20 * log10(in_pk), 20 * log10(in_rms));
+        for (int k = 0; k <= 4; k++) {
+            brick_init(&d, SEC);
+            brick_set(&d, k / 4.0f, 0.0f, 0.0f, 0.0f);
+            brick_settle(&d);
+            music(l, r, n, 1.0);
+            for (int i = 0; i < n; i += 128) brick_process(&d, l + i, r + i, n - i < 128 ? n - i : 128);
+            double o = 20 * log10(rms(l + 2 * SEC, 6 * SEC)), pk = 20 * log10(peak(l, n));
+            if (verbose) printf("  BRICK %.2f: rms %.1f dBFS (+%.1f dB), peak %.2f dBFS\n", k / 4.0, o, o - 20 * log10(in_rms), pk);
+            CHECK(o >= prev - 0.05, "BRICK %.2f is at least as loud as the step before (%.1f vs %.1f)", k / 4.0, o, prev);
+            if (k == 4) CHECK(o - 20 * log10(in_rms) > 7.0, "BRICK full: more than 7 dB louder (+%.1f dB)", o - 20 * log10(in_rms));
+            prev = o;
+        }
+    }
+
+    printf("knob moves do not click\n");
+    {
+        static brick_dsp_t d;
+        int n = 4 * SEC;
+        static float l[4 * SEC], r[4 * SEC];
+        brick_init(&d, SEC);
+        brick_set(&d, 0.0f, 0.0f, 0.0f, 0.0f);
+        brick_settle(&d);
+        for (int i = 0; i < n; i++) l[i] = r[i] = (float)(0.3 * sin(2 * M_PI * 220.0 * i / SEC));
+        double worst = 0;
+        float prevl = 0;
+        for (int i = 0; i < n; i += 128) {
+            double ph = (double)i / n;                             /* BRICK and COLOR jump around, the bypass comes and goes */
+            int step = i / 4410;
+            brick_set(&d, (step % 3 == 0) ? 0.0f : (float)fmod(ph * 7.3, 1.0), (step % 2) ? (float)fmod(ph * 3.1, 1.0) : 0.0f, 0.0f, 0.0f);
+            int m = n - i < 128 ? n - i : 128;
+            brick_process(&d, l + i, r + i, m);
+            for (int k = 0; k < m; k++) { double dv = fabs(l[i + k] - prevl); if (i + k > BRICK_LATENCY + 4 && dv > worst) worst = dv; prevl = l[i + k]; }
+        }
+        CHECK(worst < 0.2, "the biggest step between two samples while the knobs jump: %.4f (a 220 Hz tone moves ~0.1 at most)", worst);
+    }
+
     printf("%d checks, %d failed\n", g_run, g_fail);
-    return g_fail != 0;
+    return g_fail ? 1 : 0;
 }

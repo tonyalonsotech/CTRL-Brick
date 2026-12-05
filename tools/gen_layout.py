@@ -1,230 +1,216 @@
 #!/usr/bin/env python3
-"""Generate layout.conf (the MPC touchscreen pages) and skin.css (the renderer's colours) so every coordinate and colour lives
-in one place. The house style, from CTRL MixBus:
+"""Generate layout.conf (the MPC touchscreen pages) and skin.css for CTRL Brick, and hold the pages' geometry (tools/gen_brick_art.py
+draws the pictures from the same numbers).
 
     tools/gen_layout.py           write layout.conf and skin.css
     tools/gen_layout.py --check   exit 1 if either is out of date
 
-Rules every page follows:
-  * up to three columns of controls stacked VERTICALLY, because the Q-Links are a vertical column of four: one column on the
-    screen = one Q-Link bank (A, B, C), top control = Q-Link 1 ... fourth = Q-Link 4 (the page's `qlinks` line);
-  * every ON/OFF switch is a TAP toggle, touchscreen only (house style since 2026-11-10): a tap turns it on or off, it is never on
-    a Q-Link (its place in the page's `qlinks` line is "-"); since 2026-11-12 a rounded square button reading ON: on = the stage
-    processes (bright, white letters), off = bypassed (dimmed), art/switch_*.png (tools/gen_switch_art.py); its parameter
-    is a SW ("_on") in src/engine/params.def;
-  * the IN and OUT meters stand side by side at the far LEFT (meters()), so both stay visible while MPC's Q-Link overlay covers
-    the right of the screen, with their dB numbers under them;
-  * column titles are centred over the controls, with no line under them (skin.css hides the renderer's frame rule); knobs are the filmstrips in art/ (r=35: the strips' 78 px frames at their own
-    size); a knob with no value ring (balance, pan) uses KNOB_PLAIN;
-  * control NAMES are the page's own text (knob(), switch(): ns=0 and a text line), saying only what the control does ("THRESHOLD");
-    MPC's own name label would show the VST parameter's name ("Comp Thresh"), which stays the parameter's name for MPC's Q-Link and
-    automation lists and the OLED screens (house rule since 2026-11-11, from CTRL Giant);
-  * colours: tools/palette.py, written here as the theme_* lines and skin.css (art_css=).
-Page pictures: with PAGE_ART empty (the template's start), the layout draws the column boxes and titles itself. For the look of
-CTRL MixBus's pages (shadowed panels, titles baked in), draw art/page_<tab>.png, 1280 x 628 each, from the examples in docs/style/,
-and list them in PAGE_ART: the layout then draws no boxes or titles of its own.
+CTRL Brick's pages are the user's own design (2026-12-04/05), in its own cartoon look:
+
+  BRICK    (one Q-Link bank: BRICK, INPUT, COLOR, OUTPUT)
+           far left the IN meter, far right the OUT meter (stereo pairs, their dB numbers under them); the big BRICK knob (two
+           display strips, bigknob_a/b, and an invisible knob on them for touch and the Q-Link), the character in the middle
+           (tools/brick_anim.py), INPUT, COLOR and OUTPUT stacked on the right, each its own cartoon knob
+  UTILITY  both meters at the far left; three banks as every CTRL plugin: UTILITY (left: its knobs and buttons, none yet), DSP
+           (middle: DSP LOAD, DSP PEAK, OVERLOADS, BUILD, RESET PEAK), ABOUT (right: the name, credit and version; no SKIN menu)
+
+Behind everything on both pages: the dark blue page, then two full-page rainbow layers (bg_a, bg_b) whose opacities the engine sets
+from COLOR: together ~70 shades from the dark blue to the bright rainbow out of BG_A_FRAMES + BG_B_FRAMES pictures (plugin.c
+bg_frames()). MPC draws those layers over the layout's own text, so every name, title and panel is a picture of its own (lbl_*,
+panel_*: two identical frames on the "lbl" parameter, always 0) placed after them, and every knob value is a picture strip the
+engine sets (kv_*), outlined white text right on the rainbow.
+
+Draw order is file order.
 """
+import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import palette as P  # noqa: E402
+import brick_anim as A  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "layout.conf")
 CSS = os.path.join(ROOT, "skin.css")
 
-# plugin area: x 0..1280, y 86..714 (tools/shadow_skin.py: Y_OFF = 86, H = 628)
-TOP, BOT = 86, 714
-METER_W, METER_H, METER_S_H = 36, 540, 520      # must equal tools/gen_meter_strip.py
-METER_CY = 392                                  # 122..662: the "IN"/"OUT" label above, the dB number below
-READOUT_INT_W, READOUT_DEC_W, READOUT_H = 44, 42, 22   # must equal tools/gen_readout_strip.py
-READOUT_INT_FRAMES, READOUT_DEC_FRAMES = 87, 11        # src/ctrl/ctrl_readout.h
-READOUT_CY = 682                                # under the full-height meters
-STRIP_FRAMES = 21                               # CTRL_METER_FRAMES (src/ctrl/ctrl_meter.h)
+QLINK_RINGS = False                              # no Q-Link ring on any page, to keep the pages clean (the user, 2026-12-05):
+                                                 # tools/skin_post.py skips qlink_rings.py
+# plugin area: x 0..1280, y 86..714 (tools/shadow_skin.py: Y_OFF = 86, H = 628); the pictures' y = layout y - TOP
+TOP, PAGE_W, PAGE_H = 86, 1280, 628
+# the background: layer A's opacity 1 - BG_R^i (i < BG_A_FRAMES - 1; the last frame opaque), layer B's 1 - BG_R^(j / BG_B_FRAMES):
+# together 1 - BG_R^(i + j / BG_B_FRAMES), steps of under 5 % (src/engine/plugin.c bg_frames())
+BG_A_FRAMES, BG_B_FRAMES = 8, 10
+BG_R = round(0.03 ** (1.0 / (BG_A_FRAMES - 1)), 6)
 
-COL_W, COL_Y, COL_H = 336, 96, 608
-COL_X_METERS = (200, 552, 904)                  # a page with meters(): they take x 12..182 at the left
-COL_X_PLAIN = (120, 472, 824)                   # a page without side meters: the three columns centred
-BODY_Y = 144                                    # below the frame title rule
-TITLE_CY = COL_Y + 20                           # a column title, centred on the column
-PAGE_ART = {}                                   # e.g. {"MAIN": "art/page_main.png"}: see the docstring
-R = 35                                          # knob radius: 2R + 8 = 78, the size of the knob strips' frames
-KNOB_STRIP = "art/knob_strip.png"               # the house knob (value ring), 128 frames
-KNOB_FRAMES = 128
-SW_W, SW_H = 60, 60                             # a switch (tap toggle) picture = tools/gen_switch_art.py W, H; its name below it
-SW_CY = 30                                      # its centre below the top of its place in a column (where the old slider's was)
-# control names are the page's own text, placed and sized as MPC's own name label was (mpc-vst-plugins shadow_skin.py: the knob's
-# name box starts KNOB_NAME_Y below the knob box's top, NAME_H tall, 17 px; a switch's NAME_H box 4 px below the picture, 15 px)
-NAME_H, KNOB_NAME_Y, KNOB_NAME_PX = 20, 2 * R + 5 + 2, 17
-SW_NAME_DY, SW_NAME_PX = SW_H // 2 + 4 + NAME_H // 2, 15
-ART_LABEL = "ff00ff"                            # the label magenta of the page pictures (docs/style/), for text drawn over them
-KNOB_PLAIN = "art/knob_plain_strip.png"         # the house knob without the value ring (balance, pan), 128 frames
-KNOB_CENTER = "art/knob_center_strip.png"       # the house knob with a centre-origin ring (an EQ band, a pan): a dot at 12 o'clock,
-                                                # an arc growing left or right of it (tools/gen_knob_dots.py: since 2026-11-29 the user's dot ring, a line at 12 o'clock), 128 frames
+# ---- the BRICK page
+# the knobs stand centred between the meters and the character (the user, 2026-12-05): frame1's character spans CHAR_X of the
+# animation picture (A.W wide, measured); the IN pair's bars end at x 64, the OUT pair's start at 1216 (MAIN_METERS, BAR_*)
+CHAR_X = (53, 347)
+BIG_CY, BIG = 392, 300                           # the BRICK knob (tools/brick_knobs.py BIG)
+BIG_TITLE_CY = 196
+BIG_VALUE_CY, BIG_VALUE_W, BIG_VALUE_H = 586, 240, 48
+BIG_SPLIT = 28                                   # bigknob_a = counts 0..27, bigknob_b = 28..55 (frame 0 of each = nothing)
+TOUCH_R = 59                                     # the touch knob over it: the largest a knob strip can be (128 frames, 16384 px)
+ANIM_CX, ANIM_CY = 640, 400                      # the character, A.W x A.H
+R = 45                                           # the right-hand knobs: r=45 (tools/brick_knobs.py SMALL = 2R + 10)
+KNOB_CYS = (178, 388, 598)
+NAME_DY, NAME_W, NAME_H = 63, 160, 36            # a knob's name, below the knob
+VALUE_DY, VALUE_H = 94, 34                       # its value, below the name
+KV_INT_W, KV_DEC_W, KV_PCT_W = 64, 78, 150       # a gain value: the whole dB right-aligned, ".1 dB" left-aligned after it
+KV_PAD, RD_PAD = 6, 5                            # each text strip keeps this much clear for its outline: the pair overlaps by twice
+KV_JOIN_DX, RD_JOIN_DX = -14, -8                 # where the two halves meet, from the centre (so "+3.0 dB" reads centred)
+RIGHT = (("in_gain", "INPUT", "art/knob_input.png", "kv_in"), ("color", "COLOR", "art/knob_color.png", "kv_color"),
+         ("out_gain", "OUTPUT", "art/knob_output.png", "kv_out"))
 
-# side meters: IN pair, then OUT pair, at the far left
-IN_CX, OUT_CX = 50, 144                         # pair centres; bars 20 px either side
+# ---- the meters: a stereo pair of bars, its name above, its dB number (the peak, held 1 s) below
+BAR_W, BAR_H, BAR_CY, BAR_GAP = 24, 466, 402, 4  # tools/gen_brick_art.py meter()
+METER_FRAMES = 21                                # CTRL_METER_FRAMES (src/ctrl/ctrl_meter.h)
+MLBL_CY, MLBL_W, MLBL_H = 144, 76, 34
+RD_CY, RD_INT_W, RD_DEC_W, RD_H = 668, 40, 36, 26
+RD_INT_FRAMES, RD_DEC_FRAMES = 87, 11            # src/ctrl/ctrl_readout.h
+MAIN_METERS = (("in", 38), ("out", PAGE_W - 38))
+_IN_RIGHT = MAIN_METERS[0][1] + (BAR_W + BAR_GAP) // 2 + BAR_W // 2
+_OUT_LEFT = MAIN_METERS[1][1] - (BAR_W + BAR_GAP) // 2 - BAR_W // 2
+BIG_CX = (_IN_RIGHT + ANIM_CX - A.W // 2 + CHAR_X[0]) // 2
+KNOB_CX = (ANIM_CX - A.W // 2 + CHAR_X[1] + _OUT_LEFT) // 2
+UT_METERS = (("in", 38), ("out", 114))
+
+# ---- the UTILITY page: three banks
+BANK_X, BANK_W, BANK_GAP, BANK_Y, BANK_H = 166, 362, 10, 100, 608
+BANKS = ("MIX", "DSP", "ABOUT")                  # (1.0.5: the left bank MIX, the user's spec)
+MIX_KNOBS = (("dry_wet", "DRY/WET", "art/knob_input.png", "kv_mix"), ("post_out", "OUTPUT", "art/knob_output.png", "kv_pout"))
+MIX_CYS = (232, 482)
+DSP_NAMES = (("DSP LOAD", "dsp_load"), ("DSP PEAK", "dsp_peak"), ("OVERLOADS", "overloads"), ("BUILD", "build"))
+DSP_NAME_CY0, DSP_PITCH, DSP_FIELD_DY, DSP_FIELD_W, DSP_FIELD_H = 178, 104, 38, 250, 40
+RESET_CY, RESET_W, RESET_H = 640, 170, 44
+
+
+def bank_x(i):
+    return BANK_X + i * (BANK_W + BANK_GAP)
+
+
+def bank_cx(i):
+    return bank_x(i) + BANK_W // 2
+
+
+def labels():
+    """every static picture: (file, tab, cx, cy, w, h) -- tools/gen_brick_art.py draws them, by file name"""
+    L = [("lbl_brick.png", "BRICK", BIG_CX, BIG_TITLE_CY, 220, 70)]
+    for cy, (key, name, strip, kv) in zip(KNOB_CYS, RIGHT):
+        L.append(("lbl_%s.png" % name.lower(), "BRICK", KNOB_CX, cy + NAME_DY, NAME_W, NAME_H))
+    for tab, meters in (("BRICK", MAIN_METERS), ("UTILITY", UT_METERS)):
+        for stem, cx in meters:
+            L.append(("lbl_%s.png" % stem, tab, cx, MLBL_CY, MLBL_W, MLBL_H))
+    for i, b in enumerate(BANKS):
+        L.append(("panel_%s.png" % b.lower(), "UTILITY", bank_cx(i), BANK_Y + BANK_H // 2, BANK_W, BANK_H))
+    for cy, (key, name, art, kv) in zip(MIX_CYS, MIX_KNOBS):                # after the panels: on them
+        L.append(("lbl_%s.png" % name.lower().replace("/", ""), "UTILITY", bank_cx(0), cy + NAME_DY, NAME_W, NAME_H))
+    return L
 
 
 def theme():
-    """The renderer's colour variables (tools/html_art.py THEME; shadow_skin.py's Python-drawn parts read the same lines)."""
-    t = {"bg": P.BG, "panel": P.BG, "line": P.BORDER, "ink": P.TEXT, "ink_dim": P.TEXT, "ink_faint": P.TEXT,
-         "accent": P.TEXT, "accent_hi": P.TEXT, "knob_face": P.KNOB, "knob_ring": P.GRID, "knob_dot": P.POINTER,
-         "lcd": P.OPTION, "box": P.OPTION, "seg_active": P.BTN_ON, "seg_inactive": P.BTN_OFF, "seg_active_tx": P.BTN_ON_TEXT,
-         "btn_on": P.BTN_PRESS}   # (the flat, rounded buttons and menus of 2026-11-12: tools/palette.py BTN_*, OPTION)
-    # (2026-11-13, house style from CTRL Giant) MPC rings the Q-Link column in use: one rectangle per column; tools/skin_post.py
-    # sizes them (tools/qlink_rings.py)
-    return ["theme_%s=%s" % kv for kv in t.items()] + ["art_css=skin.css", "qlink_bounds=column"]
+    t = {"bg": P.DARK, "panel": P.DARK, "line": P.INK, "ink": P.TEXT, "ink_dim": P.TEXT, "ink_faint": P.TEXT,
+         "accent": P.TEXT, "accent_hi": P.TEXT, "knob_face": P.DARK, "knob_ring": P.DARK, "knob_dot": P.TEXT,
+         "lcd": P.PLATE, "box": P.PLATE, "seg_active": P.PLATE, "seg_inactive": P.PLATE, "seg_active_tx": P.TEXT,
+         "btn_on": P.PLATE}
+    # no qlink_bounds=column: the BRICK page has one Q-Link bank, whose ring would go round the whole page
+    return ["theme_%s=%s" % kv for kv in t.items()] + ["art_css=skin.css"]
 
 
 def css():
-    return ("/* generated by tools/gen_layout.py from tools/palette.py -- edit those, not this file.\n"
-            " * Loaded after the renderer's default.css (layout art_css=): colours the parts the theme_* lines do not reach. */\n"
-            ".slider-well { fill: #%s; stroke: #%s; stroke-width: 1; }\n"
-            ".slider-fill { fill: #%s; }\n"
-            ".slider-thumb { fill: #%s; stroke: #%s; stroke-width: 1.5; }\n"
-            ".knob-pointer, .knob-arc { stroke: #%s; }\n"
+    return ("/* generated by tools/gen_layout.py from tools/palette.py -- edit those, not this file. */\n"
             ".text { fill: #%s; }\n"
             ".frame-rule { display: none; }\n"
-            "/* buttons and menus (the user's calls, 2026-11-12, from CTRL Giant): flat, no sheen or shadow; every button rounded; a button\n"
-            " * not selected (fill BTN_OFF) has slightly darker letters, a selected one and a trigger button white letters; a menu's\n"
-            " * options OPTION on the panel's BG, set apart by the gaps, the panel outlined; a closed menu (and a readout) a rounded\n"
-            " * dark box, no border */\n"
             ":root { --sheen: 0; --shadow: none; }\n"
-            ".seg-sheen, .button-sheen { display: none; }\n"
-            ".seg-bg { rx: %dpx; ry: %dpx; }\n"
-            ".seg[style*=\"--fill:#%s\"] .seg-tx { fill: #%s; }\n"
-            ".button-tx { fill: #%s; }\n"
-            ".tile { fill: #%s; }\n"
-            ".tile-border { stroke: #%s; }\n"
-            ".box { stroke: none; rx: %dpx; ry: %dpx; }\n") % (P.WELL, P.BORDER, P.KNOB, P.KNOB, P.POINTER, P.POINTER, P.TEXT,
-                                                                P.BTN_RADIUS, P.BTN_RADIUS, P.BTN_OFF, P.BTN_OFF_TEXT, P.BTN_ON_TEXT, P.BG,
-                                                                P.BORDER, P.BTN_RADIUS, P.BTN_RADIUS)
+            ".box { stroke: none; fill: none; }\n") % P.TEXT
 
 
-def tab(name):
-    """A page header and, with PAGE_ART, its background picture (drawn first, so everything else is on top of it)."""
-    L = ["[tab %s]" % name]
-    if PAGE_ART:
-        L.append("art file=%s fit=stretch" % PAGE_ART[name])
+def tall(w, h, frames):
+    """frames enough for a strip of w x h frames to be taller than wide (MPC draws a wider strip whole, shrunk into its box)"""
+    return max(frames, -(-w * 21 // (h * 20)))
+
+
+def strip(cx, cy, w, h, key, art, frames):
+    if h * frames <= w:
+        sys.exit("layout: %s's strip is %d x %d: MPC needs a display strip taller than wide (add frames)" % (art, w, h * frames))
+    return "meter cx=%d cy=%d w=%d h=%d key=%s strip=art/%s frames=%d" % (cx, cy, w, h, key, art, frames)
+
+
+def background(mid=False):
+    """the rainbow's two layers; on the BRICK page only (the user, 1.1.0), the user's midground (docs/Midbg.png: the steel pillars
+    and the floor) over them, under the rest"""
+    L = [strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "bg_a", "bg_a.png", BG_A_FRAMES),
+         strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "bg_b", "bg_b.png", BG_B_FRAMES)]
+    if mid:
+        L.append(strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "lbl", "midbg.png", tall(PAGE_W, PAGE_H, 2)))
     return L
 
 
-def label(cx, cy, text):
-    """Static text, unless the page picture already has it."""
-    return [] if PAGE_ART else ['text cx=%d cy=%d label="%s"' % (cx, cy, text)]
+def pictures(tab):
+    return [strip(cx, cy, w, h, "lbl", f, tall(w, h, 2)) for f, t, cx, cy, w, h in labels() if t == tab]
 
 
-def frame(x, title):
-    """A column box; its title is a separate centred text line (the renderer draws frame titles left-aligned).
-    Nothing with PAGE_ART: the page picture has the boxes and titles."""
-    if PAGE_ART:
-        return []
-    L = ['frame x=%d y=%d w=%d h=%d title=""' % (x, COL_Y, COL_W, COL_H)]
-    if title:
-        L.append('text cx=%d cy=%d label="%s" size=2 weight=700 spacing=1' % (x + COL_W // 2, TITLE_CY, title))
-    return L
-
-
-def knob(cx, cy, key, label, strip=KNOB_STRIP, when=None):
-    """A knob and its name. The name is the page's own text, not MPC's (ns=0): MPC's name label shows the VST parameter's name
-    ("Comp Thresh"), the page shows only what the knob does ("THRESHOLD"), as CTRL Giant does (house rule, 2026-11-11). The
-    parameter keeps its full name for MPC's Q-Link and automation lists and the OLED screens. vy= keeps the value box where it
-    was under MPC's name. when=: the name follows the knob's mode."""
-    wh = " when=%s" % when if when else ""
-    return ['knob cx=%d cy=%d r=%d label="%s" key=%s strip=%s frames=%d ns=0 vy=%d%s' % (cx, cy, R, label, key, strip, KNOB_FRAMES,
-                                                                                       NAME_H + 2, wh),
-            'text cx=%d cy=%d label="%s" size=%g weight=600%s' % (cx, cy - (2 * R + 10) // 2 + KNOB_NAME_Y + NAME_H // 2, label,
-                                                                   KNOB_NAME_PX / 10, wh)]
-
-
-def switch(cx, top, key, label, when=None):
-    """An ON/OFF switch: a tap toggle (touchscreen only: leave its place in the page's qlinks line as "-"), its name the page's
-    own text, as knob()'s."""
-    wh = " when=%s" % when if when else ""
-    cy = top + SW_CY
-    return ['toggle cx=%d cy=%d w=%d h=%d label="%s" key=%s img=art/switch_off.png img_on=art/switch_on.png ns=0%s' % (
-        cx, cy, SW_W, SW_H, label, key, wh),
-            'text cx=%d cy=%d label="%s" size=%g weight=600%s' % (cx, cy + SW_NAME_DY, label, SW_NAME_PX / 10, wh)]
-
-
-def readout(cx, cy, key):
-    """The dB number centred on cx: the whole-dB strip (right-aligned) and the tenth + "dB" strip (left-aligned) side by side."""
-    left = cx - (READOUT_INT_W + READOUT_DEC_W) // 2
-    return ["meter cx=%d cy=%d w=%d h=%d key=%s_db_i strip=art/readout_int.png frames=%d"
-            % (left + READOUT_INT_W // 2, cy, READOUT_INT_W, READOUT_H, key, READOUT_INT_FRAMES),
-            "meter cx=%d cy=%d w=%d h=%d key=%s_db_t strip=art/readout_dec.png frames=%d"
-            % (left + READOUT_INT_W + READOUT_DEC_W // 2, cy, READOUT_DEC_W, READOUT_H, key, READOUT_DEC_FRAMES)]
-
-
-def meters(inp="in"):
-    """Input pair and output pair side by side at the far left, full height; their dB numbers below.
-    inp: the input meter's key stem (params.def m_<inp>_l/r and <inp>_db_i/t): "in" by default; a page can show its own input
-    tap instead (CTRL MixBus: "fin" on its FILTER page, the level that reaches the filters)."""
+def meters(pairs):
     L = []
-    for pcx, keys in ((IN_CX, ("m_%s_l" % inp, "m_%s_r" % inp)), (OUT_CX, ("m_out_l", "m_out_r"))):
-        for dx, key in zip((-20, 20), keys):
-            L.append("meter cx=%d cy=%d w=%d h=%d key=%s strip=art/meter.png frames=%d" % (pcx + dx, METER_CY, METER_W, METER_H, key, STRIP_FRAMES))
-    # always drawn (the page pictures have no labels over these meters), in the pictures' label colour when there are pictures
-    for cx, t in ((IN_CX, "IN"), (OUT_CX, "OUT")):
-        L.append('text cx=%d cy=104 label="%s"%s' % (cx, t, " color=%s" % ART_LABEL if PAGE_ART else ""))
-    L += readout(IN_CX, READOUT_CY, inp) + readout(OUT_CX, READOUT_CY, "out")
+    for stem, cx in pairs:
+        for dx, ch in ((-(BAR_W + BAR_GAP) // 2, "l"), ((BAR_W + BAR_GAP) // 2, "r")):
+            L.append(strip(cx + dx, BAR_CY, BAR_W, BAR_H, "m_%s_%s" % (stem, ch), "meter.png", METER_FRAMES))
+        j = cx + RD_JOIN_DX
+        L.append(strip(j - RD_INT_W // 2 + RD_PAD, RD_CY, RD_INT_W, RD_H, "%s_db_i" % stem, "rd_int.png", RD_INT_FRAMES))
+        L.append(strip(j + RD_DEC_W // 2 - RD_PAD, RD_CY, RD_DEC_W, RD_H, "%s_db_t" % stem, "rd_dec.png", RD_DEC_FRAMES))
     return L
 
 
-def stack(cx, placed):
-    """placed: [(top, item)] with item ('knob', key, label[, strip]) | ('sw', key, label) | ('enum', key, sw, sh).
-    A knob's touch box is 136 px tall (ring + name + value text), a switch's less: a pitch of 138 fits four in a
-    column (even(BODY_Y, 138, ...))."""
-    L = []
-    for top, it in placed:
-        if it[0] == "knob":
-            L += knob(cx, top + 39, it[1], it[2], *it[3:])           # box = cy-39 .. cy+97
-        elif it[0] == "sw":
-            L += switch(cx, top, it[1], it[2])
-        elif it[0] == "enum":
-            L.append("enum_h cx=%d cy=%d sw=%d sh=%d key=%s" % (cx, top + it[3] // 2, it[2], it[3], it[1]))
+def knob_value(cx, vy, key, kv):
+    """a knob's value pictures: a percentage, or a gain (whole dB + ".1 dB")"""
+    if key in ("color", "dry_wet"):
+        return [strip(cx, vy, KV_PCT_W, VALUE_H, kv, "kv_pct.png", 101)]
+    j = cx + KV_JOIN_DX
+    return [strip(j - KV_INT_W // 2 + KV_PAD, vy, KV_INT_W, VALUE_H, kv + "_i", "kv_int.png", RD_INT_FRAMES),
+            strip(j + KV_DEC_W // 2 - KV_PAD, vy, KV_DEC_W, VALUE_H, kv + "_d", "kv_dec.png", RD_DEC_FRAMES)]
+
+
+def page_brick():
+    L = ["[tab BRICK]"] + background(mid=True)
+    x0, y0 = ANIM_CX - A.W // 2, ANIM_CY - A.H // 2
+    for name, x, y, w, h, n in A.layer_boxes():
+        L.append(strip(x0 + x + w // 2, y0 + y + h // 2, w, h, name[:-4], name, n))
+    for k in ("a", "b"):
+        L.append(strip(BIG_CX, BIG_CY, BIG, BIG, "bigknob_" + k, "bigknob_%s.png" % k, BIG_SPLIT + 1))
+    L += pictures("BRICK")
+    L.append(strip(BIG_CX, BIG_VALUE_CY, BIG_VALUE_W, BIG_VALUE_H, "kv_brick", "kv_brick.png", A.BRICKS + 1))
+    for cy, (key, name, art, kv) in zip(KNOB_CYS, RIGHT):
+        L += knob_value(KNOB_CX, cy + VALUE_DY, key, kv)
+    L += meters(MAIN_METERS)
+    # the touchable knobs last, on top: no names or values of MPC's own (ns=0 vs=0), the pictures show them
+    L.append('knob cx=%d cy=%d r=%d label="BRICK" key=brick strip=art/knob_touch.png frames=128 ns=0 vs=0' % (BIG_CX, BIG_CY, TOUCH_R))
+    for cy, (key, name, art, kv) in zip(KNOB_CYS, RIGHT):
+        L.append('knob cx=%d cy=%d r=%d label="%s" key=%s strip=%s frames=128 ns=0 vs=0' % (KNOB_CX, cy, R, name, key, art))
+    L.append('qlinks "BRICK" = brick,in_gain,color,out_gain')
     return L
 
 
-def even(first_top, pitch, items):
-    return list(zip([first_top + i * pitch for i in range(len(items))], items))
+def page_utility():
+    L = ["[tab UTILITY]"] + background() + pictures("UTILITY") + meters(UT_METERS)
+    for cy, (key, name, art, kv) in zip(MIX_CYS, MIX_KNOBS):                  # MIX: DRY/WET, OUTPUT (Q-Link bank A)
+        L += knob_value(bank_cx(0), cy + VALUE_DY, key, kv)
+        L.append('knob cx=%d cy=%d r=%d label="%s" key=%s strip=%s frames=128 ns=0 vs=0' % (bank_cx(0), cy, R, name, key, art))
+    cx = bank_cx(1)
+    for i, (name, key) in enumerate(DSP_NAMES):
+        L.append('readout cx=%d cy=%d w=%d h=%d label="%s" key=%s box=0 tsize=24 tcolor=%s' % (
+            cx, DSP_NAME_CY0 + i * DSP_PITCH + DSP_FIELD_DY, DSP_FIELD_W, DSP_FIELD_H, name, key, P.TEXT))
+    # RESET PEAK: one look (the house two-look rule: a trigger has no pressed picture)
+    L.append('button cx=%d cy=%d w=%d h=%d label="" key=diag_rst img=art/btn_reset.png img_on=art/btn_reset.png' % (
+        cx, RESET_CY, RESET_W, RESET_H))
+    L.append('qlinks "UTILITY" = dry_wet,post_out,-,-,-,-,-,-,-,-,-,-')
+    return L
 
 
 def build():
     L = ["# generated by tools/gen_layout.py -- edit that, not this file"] + theme()
-
-    # ---------------------------------------------------------------- MAIN: the CTRL standard page
-    # IN/OUT meters at the far left | the standard column (input gain, bass width, output) | the plugin's own two columns.
-    cols = COL_X_METERS
-    cxs = [x + COL_W // 2 for x in cols]
-    L += tab("MAIN")
-    L += frame(cols[0], "MIX")
-    L += stack(cxs[0], even(BODY_Y, 138, [("knob", "in_gain", "IN GAIN"), ("knob", "bm_freq", "BASS FREQ"), ("sw", "bm_on", "BASS WIDTH ON/OFF"),
-                                          ("knob", "out_gain", "OUTPUT")]))
-    # the second and third columns are the plugin's own: up to four controls each (Q-Link banks B and C), e.g.
-    #   L += stack(cxs[1], even(BODY_Y, 138, [("knob", "drive", "DRIVE"), ("sw", "drive_on", "DRIVE ON/OFF")]))
-    # more controls than that go on a page of their own: L += tab("NAME") ... (COL_X_PLAIN without the side meters)
-    L += frame(cols[1], "EFFECT")
-    L += frame(cols[2], "EFFECT")
-    L += meters()
-    # the page's Q-Links, column by column (four per column, "-" = none): bank A = the standard column, B and C = the plugin's
-    # a switch is touchscreen only: "-" in its place (here BASS WIDTH ON/OFF, Q-Link 3)
-    L.append('qlinks "MAIN" = in_gain,bm_freq,-,out_gain,-,-,-,-,-,-,-,-')
-    return "\n".join(narrow_popup(x) for x in L) + "\n"
-
-
-POP_PAD = 6                                     # the renderer's padding round a menu's options (shadow_skin.py POP_PAD)
-
-
-def narrow_popup(line):
-    """A plain menu (no groups) opens no wider than its field (the user's call, 2026-11-12, from CTRL Giant): one column of options
-    the field's width less the list's padding."""
-    if not line.startswith("popup ") or " groups=" in line or " cw=" in line:
-        return line
-    w = int(re.search(r" w=(\d+)", line).group(1))
-    return re.sub(r" cols=\d+", "", line) + " cw=%d cols=1" % (w - 2 * POP_PAD)
+    L += page_brick() + page_utility()
+    return "\n".join(L) + "\n"
 
 
 def main():
