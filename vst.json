@@ -1,0 +1,41 @@
+{
+  "name": "CTRL Brick",
+  "vendor": "CTRL",
+  "uid": "ctbk",
+  "version": 1010,
+  "so": "ctrl_brick.so",
+  "effect": true,
+  "params": "params.json",
+  "layout": "layout.conf",
+  "presets": "presets.json",
+  "targets": [
+    "armv7",
+    "aarch64"
+  ],
+  "defines": {
+    "HAS_DISPLAY_REV": 1,
+    "DISPLAY_REV_NO_UPDATE": 1,
+    "DISPLAY_REV_THREAD": 1
+  },
+  "build": {
+    "root": ".",
+    "sources": [
+      "src/engine/plugin.c",
+      "src/ctrl/ctrl_meter.c",
+      "src/ctrl/ctrl_simple.c",
+      "src/ctrl/ctrl_bassmono.c",
+      "src/ctrl/ctrl_taper.c"
+    ],
+    "cflags": [
+      "-Isrc/ctrl",
+      "-Isrc/engine",
+      "-ffp-contract=off",
+      "-fno-fast-math"
+    ],
+    "libs": [
+      "-lm"
+    ]
+  },
+  "art": "html",
+  "skin_post": "tools/skin_post.py"
+}

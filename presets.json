@@ -1,0 +1,13 @@
+{
+ "presets": [
+  {
+   "name": "Init",
+   "values": {
+    "in_gain": 0.7,
+    "bm_freq": 0.4,
+    "bm_on": 0.0,
+    "out_gain": 0.8
+   }
+  }
+ ]
+}

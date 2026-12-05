@@ -1,0 +1,101 @@
+{
+ "name": "CTRL Brick",
+ "params": [
+  {
+   "key": "in_gain",
+   "name": "In Gain",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.7,
+   "dynamic_display": true
+  },
+  {
+   "key": "bm_freq",
+   "name": "Bass Freq",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.4,
+   "dynamic_display": true
+  },
+  {
+   "key": "bm_on",
+   "name": "Bass On",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "dynamic_display": true
+  },
+  {
+   "key": "out_gain",
+   "name": "Out Gain",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.8,
+   "dynamic_display": true
+  },
+  {
+   "key": "m_in_l",
+   "name": "In L",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "m_in_r",
+   "name": "In R",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "m_out_l",
+   "name": "Out L",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "m_out_r",
+   "name": "Out R",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "in_db_i",
+   "name": "In dB",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "in_db_t",
+   "name": "In dB .1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "out_db_i",
+   "name": "Out dB",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "out_db_t",
+   "name": "Out dB .1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  }
+ ]
+}

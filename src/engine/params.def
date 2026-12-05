@@ -1,0 +1,43 @@
+/* params.def -- THE single source of truth for the plugin's parameter list.
+ *
+ * Included by src/engine/plugin.c (X-macro) and read by tools/gen_params.py, which writes params.json and presets.json from it.
+ * The ORDER IS THE VST PARAMETER INDEX that saved projects, automation and Q-Link maps bind to. Once a version has shipped:
+ * APPEND ONLY, never insert, reorder or rename a shipped key (params.lock, written by the first build, enforces it).
+ *
+ *   PRM(ID, "key", "Display name", KIND, default, "options")      display name: at most 12 characters (an MPC label)
+ *   KIND: SW    an on/off switch: 0..1 kept exactly as the host sends it, off below 0.5, on from 0.5. On screen a tap toggle,
+ *               touchscreen only, never on a Q-Link (house style since 2026-11-10: tools/gen_layout.py switch())
+ *         OPT   option list, options separated by |  (default = option index)
+ *         KNOB  0..1 on the wire; plugin.c fmt() gives the on-screen text
+ *         METER 0..1, driven by the engine (display only, never saved)
+ *   The defaults ARE the stock "Init" preset.
+ *
+ * House rule: "_on" = a stage's true-bypass switch, 1 = the stage processes, 0 = bypassed (the switch is ON, purple, while the stage
+ * works), so the screen shows the signal path. Order below = the order of the controls on the pages (tools/gen_layout.py). */
+
+/* ---- the CTRL standard controls, in every effect (from CTRL MixBus: same keys, ranges, defaults and on-screen text) ----
+ * On screen: the first column, top to bottom (Q-Link bank A). Signal flow: Input Gain -> [IN meter] -> Bass Width -> the
+ * plugin's own stages -> Output -> [OUT meter].
+ * IN GAIN    -inf..+24 dB, 0.70 = 0 dB      (src/ctrl/ctrl_taper.h CTRL_IN_N0 / CTRL_IN_MAX_DB)
+ * BASS FREQ  40..400 Hz, log: below it the bass is mono (src/ctrl/ctrl_bassmono.h)
+ * BASS WIDTH ON/OFF: off by default, so Init leaves the sound untouched
+ * OUTPUT     -inf..+12 dB, 0.80 = 0 dB      (CTRL_OUT_N0 / CTRL_OUT_MAX_DB) */
+PRM(IN_GAIN,  "in_gain",   "In Gain",   KNOB,  0.70,   "")
+PRM(BM_FREQ,  "bm_freq",   "Bass Freq", KNOB,  0.40,   "")
+PRM(BM_ON,    "bm_on",     "Bass On",   SW,    0.0,    "")
+PRM(OUT_GAIN, "out_gain",  "Out Gain",  KNOB,  0.80,   "")
+
+/* ---- the plugin's own parameters: add them HERE (before the first release), in the order of their controls ---- */
+
+
+/* ---- display only: the IN / OUT meters at the far left of a page (-60..0 dB in 3 dB segments, src/ctrl/ctrl_meter.h) and the dB
+ * number under each pair (its peak, held 1 s: the whole dB and the tenth, frames of art/readout_*.png, src/ctrl/ctrl_readout.h).
+ * Keep these key names: tools/gen_layout.py meters() uses m_<stem>_l/r and <stem>_db_i/t. */
+PRM(M_IN_L,   "m_in_l",    "In L",      METER, 0,      "")
+PRM(M_IN_R,   "m_in_r",    "In R",      METER, 0,      "")
+PRM(M_OUT_L,  "m_out_l",   "Out L",     METER, 0,      "")
+PRM(M_OUT_R,  "m_out_r",   "Out R",     METER, 0,      "")
+PRM(IN_DB_I,  "in_db_i",   "In dB",     METER, 0,      "")
+PRM(IN_DB_T,  "in_db_t",   "In dB .1",  METER, 0,      "")
+PRM(OUT_DB_I, "out_db_i",  "Out dB",    METER, 0,      "")
+PRM(OUT_DB_T, "out_db_t",  "Out dB .1", METER, 0,      "")

@@ -1,0 +1,6 @@
+{ "id": "ctrl-brick", "name": "CTRL Brick", "author": "tonyalonsotech", "repo": "tonyalonsotech/CTRL-Brick",
+  "kind": "effect", "style": "utility", "tags": [],
+  "license": "AGPL-3.0-only",
+  "summary": "One or two sentences: what the plugin does.",
+  "asset_pattern": "CTRL-Brick-[0-9]*-mpc-armv7.zip",
+  "screenshot": "https://raw.githubusercontent.com/tonyalonsotech/CTRL-Brick/v0.1.0/docs/preview.png" }
