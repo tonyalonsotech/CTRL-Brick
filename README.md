@@ -7,7 +7,7 @@
 
 **Plugin Documentation**
 
-*User Manual | Version 1.1.0*
+*User Manual | Version 1.2.0*
 
 **Maximum loudness. Zero unwanted distortion.**
 
@@ -132,5 +132,4 @@ CTRL Brick is tuned to keep steady sound below the clipper's knee while letting 
 
 ## Licence
 
-AGPL-3.0-only (`LICENSE`), like CTRL MixBus. To use another licence, change `LICENSE`, `catalog/<id>.json` and
-`tools/make_release.sh` `--license` together.
+AGPL-3.0-only (`LICENSE`, also inside each release zip). The source of every release is this repository at its tag; build steps are in [docs/BUILDING.md](docs/BUILDING.md).

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 (release, 2026-12-05)
+
+A packaging release for the Open MPC catalog review: the sound and the controls are those of 1.1.0. Tested on MPC One (Gen2)
+and Force, MPC OS 3.10.1.
+
+- Packaged with mpc-vst-plugins' current `tools/release.py` (main at c74d1e8), so the zips carry the current `install.sh` and
+  `uninstall.sh`: they install into `<drive>/VST2 Plugins` on MPC OS 3.10.1 and later (Gen 2 has no `/sdcard`), search external
+  drives, cope with exFAT drives and support the MPC Sample.
+- The AGPL-3.0 licence text (`LICENSE`) now ships in the plugin folder of both zips (`--extra LICENSE:LICENSE`).
+
 ## 1.1.0 (release, 2026-12-05)
 
 The first release of CTRL Brick: 1.0.5 with the midground on the BRICK page only (not UTILITY). Tested on MPC One (Gen2) and Force,

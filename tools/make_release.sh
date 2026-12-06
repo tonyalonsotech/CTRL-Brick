@@ -32,7 +32,7 @@ for t in $targets; do
   # the bench is measured on Gen 1 (release.py labels it so): it goes into the armv7 zip only
   b=(); [ "$t" = armv7 ] && b=("${BENCH[@]}")
   python3 "$SUB/tools/release.py" --so "$so" --skin "$SKIN" --entry build/pluginlist-entry.xml \
-    --version "$VERSION" --about "$ABOUT" --repo tonyalonsotech/CTRL-Brick --license AGPL-3.0-only --id ctrl-brick ${b[@]+"${b[@]}"} -o dist
+    --version "$VERSION" --about "$ABOUT" --repo tonyalonsotech/CTRL-Brick --license AGPL-3.0-only --extra LICENSE:LICENSE --id ctrl-brick ${b[@]+"${b[@]}"} -o dist
 done
 
 # MPC OS 3.10.1 and later (Akai's plugin folder format): plugin.json gets "format": "vst2", each zip is checked against the

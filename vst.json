@@ -2,7 +2,7 @@
   "name": "CTRL Brick",
   "vendor": "CTRL",
   "uid": "ctbk",
-  "version": 1100,
+  "version": 1200,
   "so": "ctrl_brick.so",
   "effect": true,
   "params": "params.json",
