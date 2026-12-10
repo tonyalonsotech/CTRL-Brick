@@ -7,16 +7,15 @@ draws the pictures from the same numbers).
 
 CTRL Brick's pages are the user's own design (2026-12-04/05), in its own cartoon look:
 
-  BRICK    (one Q-Link bank: BRICK, INPUT, COLOR, OUTPUT)
-           far left the IN meter, far right the OUT meter (stereo pairs, their dB numbers under them); the big BRICK knob (two
-           display strips, bigknob_a/b, and an invisible knob on them for touch and the Q-Link), the character in the middle
-           (tools/brick_anim.py), INPUT, COLOR and OUTPUT stacked on the right, each its own cartoon knob
+  BRICK    (one Q-Link bank: INPUT, BRICK, OUTPUT, COLOR; 1.2.1: the live waveform behind the midground)
+           far left the IN meter, far right the LUF meter (stereo pairs, their numbers under them); 1.3.5: one row on the floor,
+           the character (tools/brick_anim.py), INPUT, the BRICK knob (one display strip, bigknob_a, and an invisible knob on it
+           for touch and the Q-Link; the overlay draws its body), OUTPUT, COLOR, each small knob its own cartoon knob
   UTILITY  both meters at the far left; three banks as every CTRL plugin: UTILITY (left: its knobs and buttons, none yet), DSP
            (middle: DSP LOAD, DSP PEAK, OVERLOADS, BUILD, RESET PEAK), ABOUT (right: the name, credit and version; no SKIN menu)
 
-Behind everything on both pages: the dark blue page, then two full-page rainbow layers (bg_a, bg_b) whose opacities the engine sets
-from COLOR: together ~70 shades from the dark blue to the bright rainbow out of BG_A_FRAMES + BG_B_FRAMES pictures (plugin.c
-bg_frames()). MPC draws those layers over the layout's own text, so every name, title and panel is a picture of its own (lbl_*,
+Behind everything on both pages: the full rainbow, one still picture (rainbow.png; 1.3.1, the user: COLOR shows on its own knob,
+white to yellow; 1.0.x-1.2.x had two layers bg_a / bg_b whose opacities followed COLOR, from the dark blue page). MPC draws it over the layout's own text, so every name, title and panel is a picture of its own (lbl_*,
 panel_*: two identical frames on the "lbl" parameter, always 0) placed after them, and every knob value is a picture strip the
 engine sets (kv_*), outlined white text right on the rainbow.
 
@@ -44,24 +43,50 @@ BG_A_FRAMES, BG_B_FRAMES = 8, 10
 BG_R = round(0.03 ** (1.0 / (BG_A_FRAMES - 1)), 6)
 
 # ---- the BRICK page
-# the knobs stand centred between the meters and the character (the user, 2026-12-05): frame1's character spans CHAR_X of the
-# animation picture (A.W wide, measured); the IN pair's bars end at x 64, the OUT pair's start at 1216 (MAIN_METERS, BAR_*)
-CHAR_X = (53, 347)
-BIG_CY, BIG = 392, 300                           # the BRICK knob (tools/brick_knobs.py BIG)
-BIG_TITLE_CY = 196
-BIG_VALUE_CY, BIG_VALUE_W, BIG_VALUE_H = 586, 240, 48
-BIG_SPLIT = 28                                   # bigknob_a = counts 0..27, bigknob_b = 28..55 (frame 0 of each = nothing)
+# 1.3.5 (the user, 2026-12-10): one row at the bottom, left to right: the character, INPUT, BRICK (centred on the page), OUTPUT,
+# COLOR; the small knobs' values end level with the character's bottom, the BRICK ring's top level with theirs; no BRICK title or number.
+# The BRICK knob is half 1.3.2's size (1.3.4's test), its counts in ONE strip (two strips made the waveform blink, 1.3.3/1.3.4)
+ANIM_BOTTOM = 25                                 # the character's bottom above the page's (1.2.1, the user; 1.2.2: 100 x 150)
+ROW_BOTTOM = TOP + PAGE_H - ANIM_BOTTOM          # layout y where the row ends
+BIG = 150                                        # the BRICK knob (drawn at tools/brick_knobs.py BIG, shown at this size)
+BIG_TICK_R = 72                                  # its ticks' reach from the centre at this size (141 of 300, with the outline)
+BIG_RING_TOP, SMALL_RING_TOP = 2, 1              # the rings' tops in their pictures (BIG square; the small knobs' 2R + 10)
+BIG_CX = PAGE_W // 2                             # its centre's y: below, from the small knobs' (the rings' tops level, the user)
+BIG_SPLIT = 56                                   # bigknob_a = counts 0..55 (frame 0 = nothing); bigknob_b is no longer shown
 TOUCH_R = 59                                     # the touch knob over it: the largest a knob strip can be (128 frames, 16384 px)
-ANIM_CX, ANIM_CY = 640, 400                      # the character, A.W x A.H
-R = 45                                           # the right-hand knobs: r=45 (tools/brick_knobs.py SMALL = 2R + 10)
-KNOB_CYS = (178, 388, 598)
+# ---- the live waveform (1.2.1, the user's spec 2026-12-09): CTRL Wave's stereo waveform at 16 beats, painted on the MPC screen by
+# the plugin (src/live/, CTRL Wave's overlay) between the rainbow and the midground: in the midground's window, its bottom LIVE_BOTTOM
+# above the page's (the floor line). tools/gen_live.py cuts out every picture in front of it (src/live/live_data.h)
+LIVE_X, LIVE_Y, LIVE_R, LIVE_BOTTOM = 88, 0, 1188, 120
+LIVE_W, WAVE_H = LIVE_R - LIVE_X, PAGE_H - LIVE_BOTTOM - LIVE_Y
+# 1.3.5 (the user: the BRICK knob low and still smooth): the overlay's area reaches down over the floor to take in the knob's body
+# and shadow; there only the body's circle is the overlay's (tools/gen_live.py), the floor round it stays the MPC's
+# the page marker strips the overlay finds the page by (96 x 3, 64 frames = the instance number): at the page's top left and bottom
+# right corners, on the pillars' ends. Colours differ from CTRL Wave's and CTRL EQ's, so no plugin claims another's page
+TAG_W, TAG_H, TAG_CELL = 96, 3, 8
+TAG_A = (0, 0)
+TAG_B = (PAGE_W - TAG_W, PAGE_H - TAG_H)
+TAG_SWATCH = ("8a2fb0", "2fb08a", "b0802f", "2f4fb0")
+TAG_BIT1, TAG_BIT0 = "f0e6d2", "1a0f05"
+R = 45                                           # the small knobs: r=45 (tools/brick_knobs.py SMALL = 2R + 10)
 NAME_DY, NAME_W, NAME_H = 63, 160, 36            # a knob's name, below the knob
 VALUE_DY, VALUE_H = 94, 34                       # its value, below the name
 KV_INT_W, KV_DEC_W, KV_PCT_W = 64, 78, 150       # a gain value: the whole dB right-aligned, ".1 dB" left-aligned after it
 KV_PAD, RD_PAD = 6, 5                            # each text strip keeps this much clear for its outline: the pair overlaps by twice
 KV_JOIN_DX, RD_JOIN_DX = -14, -8                 # where the two halves meet, from the centre (so "+3.0 dB" reads centred)
-RIGHT = (("in_gain", "INPUT", "art/knob_input.png", "kv_in"), ("color", "COLOR", "art/knob_color.png", "kv_color"),
-         ("out_gain", "OUTPUT", "art/knob_output.png", "kv_out"))
+VALUE_INK_BOTTOM = 30                            # the value text's outline ends this far down its VALUE_H strip (art/kv_*.png)
+KNOB_CY = ROW_BOTTOM - (VALUE_DY - VALUE_H // 2 + VALUE_INK_BOTTOM)   # so the values end level with the character
+BIG_CY = KNOB_CY - (R + 5 - SMALL_RING_TOP) + (BIG // 2 - BIG_RING_TOP)   # the BRICK ring's top level with the small knobs'
+LIVE_H = max(WAVE_H, (BIG_CY - TOP - LIVE_Y + BIG_TICK_R + 3) // 4 * 4)
+# (key, name, picture, value strip, x), left to right; the Q-Links: INPUT, BRICK, OUTPUT, COLOR (the user, 1.3.5)
+KNOB_PITCH, BIG_GAP = 180, 185                   # between the small knobs; the BRICK knob's centre to its neighbours'
+SMALL = (("in_gain", "INPUT", "art/knob_input.png", "kv_in", BIG_CX - BIG_GAP),
+         ("out_gain", "OUTPUT", "art/knob_output.png", "kv_out", BIG_CX + BIG_GAP),
+         ("color", "COLOR", "art/knob_color.png", "kv_color", BIG_CX + BIG_GAP + KNOB_PITCH))
+# the character, A.W x A.H, left of INPUT, its bottom at ROW_BOTTOM; one KNOB_PITCH from INPUT: the wall and the knob pictures are
+# both ~100 px wide, so the gap to INPUT is OUTPUT's to COLOR (82 px; the user, 1.3.5)
+ANIM_CX = BIG_CX - BIG_GAP - KNOB_PITCH
+ANIM_CY = ROW_BOTTOM - A.H + A.H // 2
 
 # ---- the meters: a stereo pair of bars, its name above, its dB number (the peak, held 1 s) below
 BAR_W, BAR_H, BAR_CY, BAR_GAP = 24, 466, 402, 4  # tools/gen_brick_art.py meter()
@@ -72,9 +97,10 @@ RD_INT_FRAMES, RD_DEC_FRAMES = 87, 11            # src/ctrl/ctrl_readout.h
 MAIN_METERS = (("in", 38), ("out", PAGE_W - 38))
 _IN_RIGHT = MAIN_METERS[0][1] + (BAR_W + BAR_GAP) // 2 + BAR_W // 2
 _OUT_LEFT = MAIN_METERS[1][1] - (BAR_W + BAR_GAP) // 2 - BAR_W // 2
-BIG_CX = (_IN_RIGHT + ANIM_CX - A.W // 2 + CHAR_X[0]) // 2
-KNOB_CX = (ANIM_CX - A.W // 2 + CHAR_X[1] + _OUT_LEFT) // 2
 UT_METERS = (("in", 38), ("out", 114))
+# 1.2.5 (the user): the BRICK page's OUT pair is a LUF meter, its number without "dB"; 1.2.6: a stereo pair, as the OUT one was
+LUF_CX = MAIN_METERS[1][1]
+LUF_JOIN_DX = 4                                  # the number's halves meet here (no " dB": the pair sits further right)
 
 # ---- the UTILITY page: three banks
 BANK_X, BANK_W, BANK_GAP, BANK_Y, BANK_H = 166, 362, 10, 100, 608
@@ -96,12 +122,13 @@ def bank_cx(i):
 
 def labels():
     """every static picture: (file, tab, cx, cy, w, h) -- tools/gen_brick_art.py draws them, by file name"""
-    L = [("lbl_brick.png", "BRICK", BIG_CX, BIG_TITLE_CY, 220, 70)]
-    for cy, (key, name, strip, kv) in zip(KNOB_CYS, RIGHT):
-        L.append(("lbl_%s.png" % name.lower(), "BRICK", KNOB_CX, cy + NAME_DY, NAME_W, NAME_H))
+    L = []                                                            # 1.3.5: no BRICK title
+    for key, name, strip, kv, cx in SMALL:
+        L.append(("lbl_%s.png" % name.lower(), "BRICK", cx, KNOB_CY + NAME_DY, NAME_W, NAME_H))
     for tab, meters in (("BRICK", MAIN_METERS), ("UTILITY", UT_METERS)):
         for stem, cx in meters:
-            L.append(("lbl_%s.png" % stem, tab, cx, MLBL_CY, MLBL_W, MLBL_H))
+            name = "luf" if (tab, stem) == ("BRICK", "out") else stem
+            L.append(("lbl_%s.png" % name, tab, cx, MLBL_CY, MLBL_W, MLBL_H))
     for i, b in enumerate(BANKS):
         L.append(("panel_%s.png" % b.lower(), "UTILITY", bank_cx(i), BANK_Y + BANK_H // 2, BANK_W, BANK_H))
     for cy, (key, name, art, kv) in zip(MIX_CYS, MIX_KNOBS):                # after the panels: on them
@@ -140,8 +167,8 @@ def strip(cx, cy, w, h, key, art, frames):
 def background(mid=False):
     """the rainbow's two layers; on the BRICK page only (the user, 1.1.0), the user's midground (docs/Midbg.png: the steel pillars
     and the floor) over them, under the rest"""
-    L = [strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "bg_a", "bg_a.png", BG_A_FRAMES),
-         strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "bg_b", "bg_b.png", BG_B_FRAMES)]
+    # 1.3.1 (the user): always the full rainbow, one still picture (1.0.x-1.2.x: two layers whose opacities followed COLOR)
+    L = [strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "lbl", "rainbow.png", tall(PAGE_W, PAGE_H, 2))]
     if mid:
         L.append(strip(PAGE_W // 2, TOP + PAGE_H // 2, PAGE_W, PAGE_H, "lbl", "midbg.png", tall(PAGE_W, PAGE_H, 2)))
     return L
@@ -162,6 +189,14 @@ def meters(pairs):
     return L
 
 
+def luf_meter():
+    j = LUF_CX + LUF_JOIN_DX
+    bars = [strip(LUF_CX + dx, BAR_CY, BAR_W, BAR_H, key, "meter.png", METER_FRAMES)
+            for dx, key in ((-(BAR_W + BAR_GAP) // 2, "m_luf"), ((BAR_W + BAR_GAP) // 2, "m_luf_r"))]
+    return bars + [strip(j - RD_INT_W // 2 + RD_PAD, RD_CY, RD_INT_W, RD_H, "luf_i", "rd_int.png", RD_INT_FRAMES),
+            strip(j + RD_DEC_W // 2 - RD_PAD, RD_CY, RD_DEC_W, RD_H, "luf_d", "rd_dec_lu.png", RD_DEC_FRAMES)]
+
+
 def knob_value(cx, vy, key, kv):
     """a knob's value pictures: a percentage, or a gain (whole dB + ".1 dB")"""
     if key in ("color", "dry_wet"):
@@ -176,18 +211,18 @@ def page_brick():
     x0, y0 = ANIM_CX - A.W // 2, ANIM_CY - A.H // 2
     for name, x, y, w, h, n in A.layer_boxes():
         L.append(strip(x0 + x + w // 2, y0 + y + h // 2, w, h, name[:-4], name, n))
-    for k in ("a", "b"):
-        L.append(strip(BIG_CX, BIG_CY, BIG, BIG, "bigknob_" + k, "bigknob_%s.png" % k, BIG_SPLIT + 1))
+    L.append(strip(BIG_CX, BIG_CY, BIG, BIG, "bigknob_a", "bigknob_a.png", BIG_SPLIT + 1))   # one strip (1.3.4), no number
     L += pictures("BRICK")
-    L.append(strip(BIG_CX, BIG_VALUE_CY, BIG_VALUE_W, BIG_VALUE_H, "kv_brick", "kv_brick.png", A.BRICKS + 1))
-    for cy, (key, name, art, kv) in zip(KNOB_CYS, RIGHT):
-        L += knob_value(KNOB_CX, cy + VALUE_DY, key, kv)
-    L += meters(MAIN_METERS)
+    for key, name, art, kv, cx in SMALL:
+        L += knob_value(cx, KNOB_CY + VALUE_DY, key, kv)
+    L += meters(MAIN_METERS[:1]) + luf_meter()
     # the touchable knobs last, on top: no names or values of MPC's own (ns=0 vs=0), the pictures show them
     L.append('knob cx=%d cy=%d r=%d label="BRICK" key=brick strip=art/knob_touch.png frames=128 ns=0 vs=0' % (BIG_CX, BIG_CY, TOUCH_R))
-    for cy, (key, name, art, kv) in zip(KNOB_CYS, RIGHT):
-        L.append('knob cx=%d cy=%d r=%d label="%s" key=%s strip=%s frames=128 ns=0 vs=0' % (KNOB_CX, cy, R, name, key, art))
-    L.append('qlinks "BRICK" = brick,in_gain,color,out_gain')
+    for key, name, art, kv, cx in SMALL:
+        L.append('knob cx=%d cy=%d r=%d label="%s" key=%s strip=%s frames=128 ns=0 vs=0' % (cx, KNOB_CY, R, name, key, art))
+    for (x, y), art in ((TAG_A, "tag_a.png"), (TAG_B, "tag_b.png")):   # the overlay's page markers, over everything
+        L.append(strip(x + TAG_W // 2, TOP + y + TAG_H // 2, TAG_W, TAG_H, "tag", art, 64))
+    L.append('qlinks "BRICK" = in_gain,brick,out_gain,color')        # 1.3.5 (the user): left to right as on the page
     return L
 
 

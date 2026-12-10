@@ -100,6 +100,7 @@ def turned(cap, deg):
 
 # ---------------------------------------------------------------------------------------------------- the BRICK knob
 BIG = 300
+TICKS = 55                                    # one tick per brick (tools/brick_anim.py BRICKS)
 
 
 def big_ticks(n_ticks, lit):
@@ -150,8 +151,8 @@ def big_cap():
     return img
 
 
-def big(count_max):
-    """count_max + 1 pictures of BIG x BIG: the count 0..count_max"""
+def big(count_max, size=BIG):
+    """count_max + 1 pictures of size x size (drawn at BIG): the count 0..count_max"""
     n = BIG * SS
     c = n / 2
     cap = big_cap()
@@ -162,7 +163,7 @@ def big(count_max):
         body = drop_shadow(body, 5 * SS, 8 * SS, 6 * SS)
         f = big_ticks(count_max, k)
         f.alpha_composite(body)
-        out.append(f.resize((BIG, BIG), Image.LANCZOS))
+        out.append(f.resize((size, size), Image.LANCZOS))
     return out
 
 
@@ -218,13 +219,19 @@ def cap_input():
     return img, 36 * SS
 
 
-def cap_color():
+def _mix(a, b, t):
+    return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b)) + (255,)
+
+
+def cap_color(t=1.0):
+    """t 0..1: the cap white at 0 %, yellow at 100 % (1.3.1, the user: COLOR shows on its own knob, not the page)"""
     n = SMALL * SS
     c = n / 2
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    disc(d, c, c, 34 * SS, (255, 200, 20, 255), ow=SS * 3)
-    d.ellipse([c - 25 * SS, c - 25 * SS, c + 25 * SS, c + 25 * SS], outline=(214, 150, 0, 255), width=int(2.5 * SS))
+    disc(d, c, c, 34 * SS, _mix((255, 255, 255), (255, 200, 20), t), ow=SS * 3)
+    d.ellipse([c - 25 * SS, c - 25 * SS, c + 25 * SS, c + 25 * SS], outline=_mix((200, 200, 200), (214, 150, 0), t),
+              width=int(2.5 * SS))
     cap_line(d, pol(c, c, 12 * SS, 0), pol(c, c, 31 * SS, 0), 4.5 * SS, INK, ow=0)
     # a strip of tape over a crack
     crack(d, [pol(c, c, 34 * SS, 228), pol(c, c, 24 * SS, 236), pol(c, c, 18 * SS, 226)], SS * 1.8)
@@ -276,8 +283,9 @@ def small(style):
     out = []
     for k in range(128):
         deg = -TURN + 2 * TURN * k / 127
-        body = shade(turned(cap, deg), c, c, rr)
-        body = drop_shadow(body, 2 * SS, 3 * SS, 2 * SS)
+        if style == "color":
+            cap, rr = cap_color(k / 127)
+        body = shade(turned(cap, deg), c, c, rr)       # no drop shadow: the waveform runs right up to the knob (the user, 2026-12-09)
         f = ticks.copy()
         f.alpha_composite(body)
         out.append(f.resize((SMALL, SMALL), Image.LANCZOS))

@@ -29,9 +29,11 @@
 #include "ctrl_simple.h"
 #include "ctrl_taper.h"
 #include "ctrl_meter.h"
+#include "loudness.h"
 #include "ctrl_readout.h"
 #include "brick_dsp.h"
 #include "version.h"                       /* PLUGIN_VERSION_TEXT, for BUILD */
+#include "brick_live.h"                    /* 1.2.1: the live waveform on the MPC screen (src/live/) */
 #include <time.h>
 #if defined(__aarch64__)
 #define BUILD_GEN "GEN 2"                  /* the aarch64 build: MPC Gen 2 */
@@ -50,9 +52,9 @@ static const int POSE_AT[7] = { 0, 4, 9, 13, 17, 21, 26 };   /* the count each s
 #define POSES 7
 #define TWEEN0 8                           /* anim_pose's frames: 1..7 the standing poses, then frame2 (in-betweens only with STEPS 2) */
 #define SCARED 8
-#define ROW_FRAMES 12                      /* every anim_row strip: its own 2n + 1 frames, then blanks (MPC draws a strip wider than */
+#define ROW_FRAMES 14                      /* every anim_row strip: its own 2n + 1 frames, then blanks (MPC draws a strip wider than */
 #define TOP_FRAMES 4                       /* tall as the whole picture shrunk: tools/brick_anim.py pads them) */
-#define BIG_SPLIT 28                       /* bigknob_a: counts 0..27, bigknob_b: 28..55; frame 0 of each = nothing */
+#define BIG_SPLIT 56                       /* 1.3.4 TEST (one strip): bigknob_a = counts 0..55; normally 28 (a: 0..27, b: 28..55); frame 0 = nothing */
 #define BG_A_FRAMES 8
 #define BG_B_FRAMES 10
 #define BG_R 0.605963                      /* tools/gen_layout.py BG_R: 0.03^(1/7) */
@@ -83,11 +85,13 @@ typedef struct {
     brick_dsp_t dsp;
     int frame[P_COUNT];                    /* the display parameters' current frames */
     unsigned rev;                          /* display_rev */
+    luf_t luf;                             /* the BRICK page's LUF meter: the output's loudness */
     ctrl_meter_t min, mout;                /* IN (after INPUT) and OUT */
     ctrl_readout_t rd_in, rd_out;
     double load_us;                        /* DSP LOAD: this plugin's time a 128-frame block, smoothed */
     int load_frames, load_shown, peak_shown;   /* tenths of a %; the text moves at most twice a second */
     unsigned overloads;
+    brick_live_t *live;                    /* the live waveform (NULL: none, the page shows without it) */
 } inst_t;
 
 static int no_state(int id) { return PDEF[id].kind == K_METER || PDEF[id].kind == K_READ || PDEF[id].kind == K_TRIG; }
@@ -126,29 +130,18 @@ static int frames_of(int id)
     case P_BIG_A: case P_BIG_B: return BIG_SPLIT + 1;
     case P_A_POSE: return SCARED + 1;
     case P_A_TOP: return TOP_FRAMES;
-    case P_M_IN_L: case P_M_IN_R: case P_M_OUT_L: case P_M_OUT_R: return CTRL_METER_FRAMES;
+    case P_M_IN_L: case P_M_IN_R: case P_M_OUT_L: case P_M_OUT_R: case P_M_LUF: case P_M_LUF_R: return CTRL_METER_FRAMES;
+    case P_LUF_I: return CTRL_READOUT_INT_FRAMES;
+    case P_LUF_D: return CTRL_READOUT_DEC_FRAMES;
     case P_IN_DB_I: case P_OUT_DB_I: case P_KV_IN_I: case P_KV_OUT_I: return CTRL_READOUT_INT_FRAMES;
     case P_IN_DB_T: case P_OUT_DB_T: case P_KV_IN_D: case P_KV_OUT_D: return CTRL_READOUT_DEC_FRAMES;
     case P_KV_BRICK: return BRICKS + 1;
     case P_KV_COLOR: case P_KV_MIX: return KV_PCT_FRAMES;
     case P_KV_POUT_I: return CTRL_READOUT_INT_FRAMES;
     case P_KV_POUT_D: return CTRL_READOUT_DEC_FRAMES;
+    case P_TAG: return 64;
     }
     return ROW_FRAMES;                     /* anim_row01..13 */
-}
-
-/* COLOR -> the two rainbow layers' frames. Layer A's frame i is 1 - BG_R^i opaque (the last frame fully), layer B's frame j
- * 1 - BG_R^(j / BG_B_FRAMES): over the dark page the rainbow shows 1 - BG_R^(i + j / BG_B_FRAMES), the nearest to COLOR */
-static void bg_frames(double c, int *fa, int *fb)
-{
-    *fa = *fb = 0;
-    if (c <= 0.0) return;
-    double u = c >= 1.0 ? 1e9 : log(1.0 - c) / log(BG_R);
-    if (u >= BG_A_FRAMES - 1 - 0.5 / BG_B_FRAMES) { *fa = BG_A_FRAMES - 1; return; }   /* the opaque frame */
-    int i = (int)u, j = (int)lround((u - i) * BG_B_FRAMES);
-    if (j >= BG_B_FRAMES) { i++; j = 0; }
-    if (i >= BG_A_FRAMES - 1) { *fa = BG_A_FRAMES - 1; return; }
-    *fa = i; *fb = j;
 }
 
 static float in_db(const inst_t *s) { return ctrl_taper_gain_db((float)s->v[P_IN_GAIN], CTRL_IN_N0, CTRL_IN_MAX_DB); }
@@ -167,10 +160,11 @@ static int set_frame(inst_t *s, int id, int f)
 static void pictures(inst_t *s)
 {
     int step = brick_step(s->v[P_BRICK]), c = step / STEPS, half = step % STEPS;
-    int fa, fb;
-    bg_frames(s->v[P_COLOR], &fa, &fb);
-    set_frame(s, P_BG_A, fa);
-    set_frame(s, P_BG_B, fb);
+    /* 1.3.1 (the user): the page is always the full rainbow (one still picture); COLOR shows on its own knob, white to yellow.
+     * bg_a / bg_b stay as parameters (appended ones never go) but no picture follows them */
+    const int fa = BG_A_FRAMES - 1, fb = 0;
+    set_frame(s, P_BG_A, 0);
+    set_frame(s, P_BG_B, 0);
     set_frame(s, P_LBL, 0);
     set_frame(s, P_BIG_A, c < BIG_SPLIT ? c + 1 : 0);
     set_frame(s, P_BIG_B, c < BIG_SPLIT ? 0 : c - BIG_SPLIT + 1);
@@ -198,6 +192,12 @@ static void pictures(inst_t *s)
     ctrl_readout_frames(post_db(s), &fi, &fd);
     set_frame(s, P_KV_POUT_I, fi); set_frame(s, P_KV_POUT_D, fd);
     set_frame(s, P_KV_MIX, (int)lround(s->v[P_DRY_WET] * (KV_PCT_FRAMES - 1)));
+    /* the live waveform: its page markers show this instance's number; its picture follows COLOR and the BRICK knob (the knob's
+     * body turns with the knob itself, not the brick count: the user, 2026-12-09) */
+    int id = brick_live_instance(s->live);
+    set_frame(s, P_TAG, id < 0 ? 0 : id);
+    brick_live_view(s->live, fa, fb, s->v[P_BRICK]);
+    brick_live_frames(s->live, s->frame, P_COUNT);
 }
 
 static int find_key(const char *key)
@@ -283,6 +283,9 @@ static void *create(const char *data_dir)
     ctrl_readout_init(&s->rd_in, CTRL_FS);
     ctrl_readout_init(&s->rd_out, CTRL_FS);
     s->frame[P_IN_DB_T] = s->frame[P_OUT_DB_T] = CTRL_READOUT_DEC_FRAMES - 1;   /* "-inf dB" until sound comes */
+    s->frame[P_LUF_D] = CTRL_READOUT_DEC_FRAMES - 1;
+    luf_init(&s->luf, CTRL_FS);
+    s->live = brick_live_create();
     apply(s);
     ctrl_gain_reset(&s->gin);              /* start settled at the stored values: no ramp from defaults at load */
     ctrl_gain_reset(&s->gpost);
@@ -291,7 +294,12 @@ static void *create(const char *data_dir)
     return s;
 }
 
-static void destroy(void *inst) { free(inst); }
+static void destroy(void *inst)
+{
+    inst_t *s = inst;
+    if (s) brick_live_destroy(s->live);
+    free(s);
+}
 static void midi(void *inst, const uint8_t *msg, int len) { (void)inst; (void)msg; (void)len; }
 
 /* ---- the "state" string (the wrapper stores it as the plugin's chunk: MPC projects and presets) ----
@@ -499,6 +507,22 @@ static void meter(inst_t *s, ctrl_meter_t *m, ctrl_readout_t *rd, int pl, int pi
     set_frame(s, pi + 1, fd);
 }
 
+/* the LUF meter after a block: the bars (each channel's momentary, LUF_BAR_FLOOR..0 LUFS over the meter's segments) and its number (short-term) */
+#define LUF_BAR_FLOOR (-40.0f)
+static void loudness(inst_t *s, const float *l, const float *r, int n)
+{
+    luf_push(&s->luf, l, r, n);
+    const int top = CTRL_METER_FRAMES - 1;
+    for (int c = 0; c < 2; c++) {                                  /* the bars: each channel's momentary loudness */
+        float f = (s->luf.momentary_ch[c] - LUF_BAR_FLOOR) / -LUF_BAR_FLOOR;
+        set_frame(s, c ? P_M_LUF_R : P_M_LUF, f <= 0.0f ? 0 : f >= 1.0f ? top : (int)lroundf(f * top));
+    }
+    int fi, fd;
+    ctrl_readout_frames(s->luf.short_term, &fi, &fd);
+    set_frame(s, P_LUF_I, fi);
+    set_frame(s, P_LUF_D, fd);
+}
+
 static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frames)
 {
     inst_t *s = inst;
@@ -523,6 +547,8 @@ static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frame
             for (int i = 0; i < n; i++) { float w = ctrl_smooth_next(&s->wet); l[i] = dl[i] + w * (l[i] - dl[i]); r[i] = dr[i] + w * (r[i] - dr[i]); }
         ctrl_gain_process(&s->gpost, l, r, n);                          /* MIX OUTPUT: the last stage */
         meter(s, &s->mout, &s->rd_out, P_M_OUT_L, P_OUT_DB_I, l, r, n);   /* OUT: the plugin's output */
+        loudness(s, l, r, n);                                           /* LUF: the same point */
+        brick_live_process(s->live, l, r, n);                           /* the live waveform: the output, as heard */
         for (int i = 0; i < n; i++) { out_lr[2 * i] = to_i16(l[i]); out_lr[2 * i + 1] = to_i16(r[i]); }
         in_lr += 2 * n; out_lr += 2 * n; frames -= n;
     }
@@ -530,5 +556,13 @@ static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frame
     dsp_load(s, now_us() - t0, total);
 }
 
-static const mpc_engine_t ENGINE = { create, destroy, midi, set_param, get_param, render, process, NULL };
+/* HAS_SONG_POS: the host block's song position, for the live waveform's beats and bars */
+static void song_pos(void *inst, double ppq, double bpm, int playing, int frames)
+{
+    inst_t *s = inst;
+    (void)frames;
+    brick_live_song_pos(s->live, ppq, bpm, playing);
+}
+
+static const mpc_engine_t ENGINE = { create, destroy, midi, set_param, get_param, render, process, song_pos };
 const mpc_engine_t *mpc_engine(void) { return &ENGINE; }

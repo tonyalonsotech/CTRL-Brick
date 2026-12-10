@@ -77,3 +77,12 @@ PRM(POST_OUT, "post_out",  "Post Output", KNOB, 0.80,  "")
 PRM(KV_MIX,   "kv_mix",    "Mix Val",   METER, 0,      "")
 PRM(KV_POUT_I,"kv_pout_i", "Post Val",  METER, 0,      "")
 PRM(KV_POUT_D,"kv_pout_d", "Post Val2", METER, 0,      "")
+/* (1.2.1, the user's spec 2026-12-09) the live waveform's page marker: this instance's number / 63 (src/live/, set by the engine,
+ * never by the host); the two strips at the BRICK page's corners show it, so the overlay finds the page */
+PRM(TAG,      "tag",       "Tag",       METER, 0,      "")
+/* 1.2.5: the BRICK page's LUF meter (loudness, ITU-R BS.1770): the bar (momentary) and its number (short-term) */
+PRM(M_LUF,    "m_luf",     "Loudness",  METER, 0,      "")
+PRM(LUF_I,    "luf_i",     "LUF",       METER, 0,      "")
+PRM(LUF_D,    "luf_d",     "LUF .1",    METER, 0,      "")
+/* 1.2.6: the LUF meter in stereo: m_luf is its left bar, this its right */
+PRM(M_LUF_R,  "m_luf_r",   "Loudness R", METER, 0,     "")

@@ -2,7 +2,7 @@
   "name": "CTRL Brick",
   "vendor": "CTRL",
   "uid": "ctbk",
-  "version": 1200,
+  "version": 1400,
   "so": "ctrl_brick.so",
   "effect": true,
   "params": "params.json",
@@ -16,7 +16,8 @@
   "defines": {
     "HAS_DISPLAY_REV": 1,
     "DISPLAY_REV_NO_UPDATE": 1,
-    "DISPLAY_REV_THREAD": 1
+    "DISPLAY_REV_THREAD": 1,
+    "HAS_SONG_POS": 1
   },
   "build": {
     "root": ".",
@@ -25,16 +26,23 @@
       "src/engine/brick_dsp.c",
       "src/ctrl/ctrl_simple.c",
       "src/ctrl/ctrl_taper.c",
-      "src/ctrl/ctrl_meter.c"
+      "src/ctrl/ctrl_meter.c",
+      "src/live/brick_live.cpp",
+      "src/live/wave_engine.cpp",
+      "src/live/canvas.cpp",
+      "src/live/overlay.cpp",
+      "src/live/drm_screen.cpp"
     ],
     "cflags": [
       "-Isrc/ctrl",
       "-Isrc/engine",
+      "-Isrc/live",
       "-ffp-contract=off",
       "-fno-fast-math"
     ],
     "libs": [
-      "-lm"
+      "-lm",
+      "-ldl"
     ]
   },
   "art": "html",

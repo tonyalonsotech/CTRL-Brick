@@ -7,7 +7,7 @@
 
 **Plugin Documentation**
 
-*User Manual | Version 1.2.0*
+*User Manual | Version 1.4.0*
 
 **Maximum loudness. Zero unwanted distortion.**
 
@@ -71,21 +71,35 @@ Your MPC must be connected to the internet to browse the plugin catalog.
 
 ## BRICK
 
-The main page places the BRICK control beside an animated builder and growing wall. INPUT and OUTPUT meters sit at the far edges; INPUT, COLOR and OUTPUT controls are alongside the character.
+The main page shows a live waveform of your sound across the top. The controls sit in one row along the floor: the builder, INPUT, BRICK in the centre, OUTPUT and COLOR. The IN meter sits at the left edge and the LUF loudness meter at the right.
+
+### Live Waveform
+
+- The waveform shows CTRL Brick's output, left channel above right, scrolling from right to left.
+- 16 beats fit across the screen at your project tempo. Faint lines mark the beats and the bars (counted in 4/4).
+- The colour shows where the energy is: red for lows, green for mids, blue for highs.
+- The waveform runs behind the steel pillars, the floor and every knob.
+- It pauses while a menu or popup covers the page, and comes back when it closes.
+
+### Builder
+
+The builder adds one brick to the wall for every brick on the BRICK knob, and gets more worried as the wall grows.
 
 ### Meters
 
 - **IN:** Stereo level after the INPUT control.
-- **OUT:** Stereo level at the plugin output.
+- **LUF:** Loudness of the plugin output (ITU-R BS.1770, in LUFS). The two bars show the left and right channels over the last 400 ms, from -40 to 0 LUFS. The number under them shows both channels together over the last 3 seconds, the figure to read when you set a master's level.
+
+The Utility tab still has the stereo OUT meter.
 
 ### Controls
 
 | Control | Range | What it does |
 |---|---|---|
-| BRICK | 0 to 55 bricks | Drives the maximizer from 0 to +30 dB. The compressor ratio rises with it from 1:1 to 50:1. One brick is added for about every 9 knob steps. |
 | INPUT | -∞ to +24 dB | Sets the level entering the plugin. |
-| COLOR | 0% to 100% | Adjusts brightness with a high shelf and presence bell before the clipper, plus a little saturation. |
+| BRICK | 0 to 55 bricks | Drives the maximizer from 0 to +30 dB. The compressor ratio rises with it from 1:1 to 50:1. The knob turns smoothly; its ring lights one tick per brick, about every 9 knob steps. The wall shows the count. |
 | OUTPUT | -∞ to +12 dB | Sets the level before the limiter. Turning it down is a trim. Turning it up pushes the limiter harder. |
+| COLOR | 0% to 100% | Adjusts brightness with a high shelf and presence bell before the clipper, plus a little saturation. The knob turns from white to yellow as you turn it up. |
 
 ---
 
@@ -126,7 +140,7 @@ CTRL Brick is tuned to keep steady sound below the clipper's knee while letting 
 
 | Page | Q-Link Bank A (1-4) |
 |---|---|
-| BRICK | BRICK, INPUT, COLOR, OUTPUT |
+| BRICK | INPUT, BRICK, OUTPUT, COLOR |
 | UTILITY | DRY/WET, OUTPUT |
 
 

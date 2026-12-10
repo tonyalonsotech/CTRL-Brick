@@ -390,6 +390,46 @@
    "max": 1.0,
    "default": 0.0,
    "live": true
+  },
+  {
+   "key": "tag",
+   "name": "Tag",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "m_luf",
+   "name": "Loudness",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "luf_i",
+   "name": "LUF",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "luf_d",
+   "name": "LUF .1",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
+  },
+  {
+   "key": "m_luf_r",
+   "name": "Loudness R",
+   "min": 0.0,
+   "max": 1.0,
+   "default": 0.0,
+   "live": true
   }
  ]
 }

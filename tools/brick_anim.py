@@ -27,7 +27,7 @@ from PIL import Image, ImageChops, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "art", "src")
-W, H = 400, 600                       # on the page (the pictures are 1024 x 1536: x 0.390625)
+W, H = 100, 150                       # on the page: 1/4 of 1.2.0's 400 x 600 (the user, 2026-12-09: 1/8, then twice that; the pictures are 1024 x 1536)
 S = W / 1024.0
 
 # frame3's brick rows, bottom row first: the y of each row's top outline (the band of a row runs from its top outline down to the
@@ -48,7 +48,7 @@ MID = sum(BRICKS_IN[:7])              # 30: frame2 = seven full rows
 STEPS = 1                             # steps per brick (1.0.1-1.0.2: 2, each brick faded in over two)
 # MPC draws a display strip wider than it is tall as the whole picture shrunk into the box, not frame by frame (found on the
 # device, 2026-12-05): every strip must be taller than wide, so the row and top strips get blank frames after their own
-ROW_FRAMES = 12                       # every row strip (its own 2n + 1 frames, then blanks)
+ROW_FRAMES = 14                       # every row strip (its own n + 1 frames, then blanks: the 9 px rows need 14 to stay taller than 100 px)
 TOP_FRAMES = 4                        # the top strip (2, then blanks)
 STANDING = ["frame1.png"] + ["frame1_%d.png" % i for i in range(1, 7)]
 POSE_AT = [round(MID * k / len(STANDING)) for k in range(len(STANDING))]   # the count each standing pose starts at

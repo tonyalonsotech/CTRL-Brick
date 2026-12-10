@@ -5,13 +5,18 @@ The user manual is README.md. This file is for building and releasing the plugin
 ## Building
 
 ```
-python3 tools/gen_params.py && python3 tools/gen_layout.py && python3 tools/gen_brick_art.py
+python3 tools/gen_params.py && python3 tools/gen_brick_art.py && python3 tools/gen_layout.py && python3 tools/gen_live.py
 tests/run_tests.sh
+tests/run_tests.sh overlay
 tools/build_device.sh
 ```
 
+`tools/gen_live.py` writes the live waveform's data (`src/live/live_*.h`: the area, the cut-out of everything in front of the
+waveform, the knob body) from `layout.conf` and the art, so run it after any change to the BRICK page. The live waveform's code
+(`src/live/`) is C++ (gnu++11), from CTRL Wave.
+
 Needs Docker (with QEMU binfmt for arm32/arm64) and Python 3 with Pillow. The mpc-vst-plugins checkout is found as
-`../mpc-vst-plugins` (or set `MPC_VST_PLUGINS`), pinned to upstream 20f91bf for the build. Release zips are packaged with upstream's current `main` (set `MPC_VST_PLUGINS` to a checkout of it when running `tools/make_release.sh`; 1.2.0 used c74d1e8), so they carry the current installer templates.
+`../mpc-vst-plugins` (or set `MPC_VST_PLUGINS`), pinned to upstream 20f91bf for the build. Release zips are packaged with upstream's current `main` (set `MPC_VST_PLUGINS` to a checkout of it when running `tools/make_release.sh`; 1.4.0 used 43bf04b), so they carry the current installer templates.
 
 ## Releasing
 

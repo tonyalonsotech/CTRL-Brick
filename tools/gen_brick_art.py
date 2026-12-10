@@ -85,7 +85,12 @@ def save(name, frames):
 
 # ------------------------------------------------------------------------------------------------ the background
 def rainbow():
-    """the bright end: a diagonal gradient through the palette's colours, a little lighter in the middle"""
+    """the bright end: a diagonal gradient through the palette's colours, a little lighter in the middle (rainbow_small() scaled
+    up: the live waveform's overlay scales the same small picture, tools/gen_live.py)"""
+    return rainbow_small().resize((G.PAGE_W, G.PAGE_H), Image.BICUBIC)
+
+
+def rainbow_small():
     w, h = G.PAGE_W, G.PAGE_H
     small = Image.new("RGB", (w // 4, h // 4))
     px = small.load()
@@ -101,7 +106,7 @@ def rainbow():
             dx, dy = x / small.width - 0.5, y / small.height - 0.5
             ll = min(0.85, ll + 0.08 * max(0.0, 1 - (dx * dx + dy * dy) * 5))
             px[x, y] = tuple(int(v * 255) for v in colorsys.hls_to_rgb(hh, ll, ss))
-    return small.resize((w, h), Image.BICUBIC)
+    return small
 
 
 def bg_layers():
@@ -126,7 +131,7 @@ def labels():
         if f.startswith("panel_"):
             continue
         word = {"drywet": "DRY/WET"}.get(f[4:-4], f[4:-4]).upper()
-        size, stroke = {"BRICK": (52, 6), "IN": (26, 4), "OUT": (26, 4)}.get(word, (26, 4))
+        size, stroke = {"BRICK": (52, 6), "IN": (26, 4), "OUT": (26, 4), "LUF": (26, 4)}.get(word, (26, 4))
         pics[f] = text_pic(w, h, word, size, stroke)
     return pics
 
@@ -205,19 +210,19 @@ def dec_text(j):
 def value_strips():
     w, h = G.KV_INT_W, G.VALUE_H
     return {
-        "kv_brick.png": [text_pic(G.BIG_VALUE_W, G.BIG_VALUE_H, "%d" % c, 44, 5)
-                         for c in range(A.BRICKS + 1)],
         "kv_int.png": [text_pic(w, h, int_text(i, True), 24, 4, "rm", pad=G.KV_PAD) for i in range(G.RD_INT_FRAMES)],
         "kv_dec.png": [text_pic(G.KV_DEC_W, h, dec_text(j), 24, 4, "lm", pad=G.KV_PAD) for j in range(G.RD_DEC_FRAMES)],
         "kv_pct.png": [text_pic(G.KV_PCT_W, h, "%d %%" % p, 24, 4) for p in range(101)],
         "rd_int.png": [text_pic(G.RD_INT_W, G.RD_H, int_text(i), 17, 3, "rm", "SemiBold", G.RD_PAD) for i in range(G.RD_INT_FRAMES)],
         "rd_dec.png": [text_pic(G.RD_DEC_W, G.RD_H, dec_text(j), 15, 3, "lm", "SemiBold", G.RD_PAD) for j in range(G.RD_DEC_FRAMES)],
+        "rd_dec_lu.png": [text_pic(G.RD_DEC_W, G.RD_H, "" if j == G.RD_DEC_FRAMES - 1 else ".%d" % j, 15, 3, "lm", "SemiBold",
+                                   G.RD_PAD) for j in range(G.RD_DEC_FRAMES)],
     }
 
 
-def meter_frames():
+def meter_frames(w=None):
     """frame k: the bottom k bricks lit; the last frame's outline red (clip)"""
-    w, h = G.BAR_W, G.BAR_H
+    w, h = w or G.BAR_W, G.BAR_H
     n = G.METER_FRAMES - 1
     out = []
     for k in range(n + 1):
@@ -313,9 +318,8 @@ def main():
             sys.exit("art/ is out of date (run tools/gen_brick_art.py)")
         print("art/ up to date (%s)" % open(STAMP).read().strip())
         return
-    a, b = bg_layers()
-    save("bg_a.png", a)
-    save("bg_b.png", b)
+    # 1.3.1 (the user): the page is always the full rainbow, one still picture (COLOR shows on its own knob only)
+    save("rainbow.png", [rainbow().convert("RGBA")] * G.tall(G.PAGE_W, G.PAGE_H, 2))
     for name, im in labels().items():
         save(name, [im] * G.tall(im.width, im.height, 2))
     mid = Image.open(os.path.join(ROOT, "docs", "Midbg.png")).convert("RGBA").resize((G.PAGE_W, G.PAGE_H), Image.LANCZOS)
@@ -329,14 +333,14 @@ def main():
     reset_button().save(os.path.join(ART, "btn_reset.png"), optimize=True)
     for name, frames in A.build().items():
         save(name, frames)
-    big = K.big(A.BRICKS)
-    blank = Image.new("RGBA", (K.BIG, K.BIG), (0, 0, 0, 0))
+    big = K.big(A.BRICKS, G.BIG)
+    blank = Image.new("RGBA", (G.BIG, G.BIG), (0, 0, 0, 0))
     save("bigknob_a.png", [blank] + big[:G.BIG_SPLIT])
-    save("bigknob_b.png", [blank] + big[G.BIG_SPLIT:])
     save("knob_touch.png", [Image.new("RGBA", (8, 8), (0, 0, 0, 0))] * 128)
     for style in ("input", "color", "output"):
         save("knob_%s.png" % style, K.small(style))
-    for stale in ("bg.png", "panel_utility.png"):
+    for stale in ("bg.png", "panel_utility.png", "kv_brick.png", "lbl_brick.png", "bigknob_b.png"):   # 1.3.5: no BRICK number,
+                                                                                                  # title or second strip
         if os.path.exists(os.path.join(ART, stale)):
             os.remove(os.path.join(ART, stale))
     # docs/preview.png is the user's own screenshot (1.1.0: the Sounds tile, the catalog's and CTRL Manager's picture): never written

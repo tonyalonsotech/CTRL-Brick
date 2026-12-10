@@ -10,6 +10,7 @@
 #include "ctrl_taper.h"
 #include "brick_dsp.h"
 #include "version.h"
+#include "loudness.h"
 
 static int g_fail = 0, g_run = 0;
 #define CHECK(cond, ...) do { g_run++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -83,8 +84,52 @@ static double thd(float brick, float color, float out_db, double hz, double amp,
     return 100.0 * sqrt(res / fund);
 }
 
+/* the LUF meter (src/engine/loudness.h) against ITU-R BS.1770: the spec's 48 kHz K-weighting coefficients, and a 997 Hz sine
+ * in both channels reading its peak level in LUFS (the reference the standard is built on) */
+static void test_loudness(void)
+{
+    printf("loudness (BS.1770)\n");
+    static luf_t m;
+    luf_init(&m, 48000.0);
+    CHECK(fabs(m.shelf[0].b0 - 1.53512485958697) < 1e-9 && fabs(m.shelf[0].b1 + 2.69169618940638) < 1e-9 &&
+          fabs(m.shelf[0].b2 - 1.19839281085285) < 1e-9 && fabs(m.shelf[0].a1 + 1.69065929318241) < 1e-9 &&
+          fabs(m.shelf[0].a2 - 0.73248077421585) < 1e-9, "48 kHz shelf = the spec's (b0 %.14f)", m.shelf[0].b0);
+    CHECK(fabs(m.hp[0].a1 + 1.99004745483398) < 1e-9 && fabs(m.hp[0].a2 - 0.99007225036621) < 1e-9,
+          "48 kHz high-pass = the spec's (a1 %.14f a2 %.14f)", m.hp[0].a1, m.hp[0].a2);
+    const double fss[2] = {44100.0, 48000.0};
+    for (int q = 0; q < 2; q++) {
+        for (int lev = -20; lev <= -10; lev += 10) {
+            luf_init(&m, fss[q]);
+            float l[441], r[441];
+            double ph = 0, a = pow(10.0, lev / 20.0);
+            for (int b = 0; b < 400; b++) {                     /* 4 s at 441-frame blocks */
+                for (int i = 0; i < 441; i++) { l[i] = r[i] = (float)(a * sin(ph)); ph += 2 * M_PI * 997.0 / fss[q]; }
+                luf_push(&m, l, r, 441);
+            }
+            CHECK(fabs(m.momentary - lev) < 0.1 && fabs(m.short_term - lev) < 0.1,
+                  "%.0f Hz: 997 Hz at %d dBFS reads %.2f / %.2f LUFS", fss[q], lev, m.momentary, m.short_term);
+        }
+    }
+    {   /* left only: the left bar reads the tone (-20 dBFS peak in one channel: -23.0 LUFS), the right one silence, the sum the left */
+        luf_init(&m, 44100.0);
+        float l[441], z0[441] = {0};
+        double ph = 0;
+        for (int b = 0; b < 400; b++) {
+            for (int i = 0; i < 441; i++) { l[i] = (float)(0.1 * sin(ph)); ph += 2 * M_PI * 997.0 / 44100.0; }
+            luf_push(&m, l, z0, 441);
+        }
+        CHECK(fabs(m.momentary_ch[0] - (-23.01)) < 0.1 && m.momentary_ch[1] == LUF_FLOOR && fabs(m.momentary - m.momentary_ch[0]) < 0.01,
+              "left only: L %.2f R %.2f both %.2f LUFS", m.momentary_ch[0], m.momentary_ch[1], m.momentary);
+    }
+    luf_init(&m, 44100.0);
+    float z[441] = {0};
+    for (int b = 0; b < 50; b++) luf_push(&m, z, z, 441);
+    CHECK(m.momentary == LUF_FLOOR && m.short_term == LUF_FLOOR, "silence reads -inf");
+}
+
 int main(int argc, char **argv)
 {
+    test_loudness();
     int verbose = argc > 1 && argv[1][0];
     E = mpc_engine();
     CHECK(E && E->create && E->process && E->set_param && E->get_param, "engine table");
@@ -98,6 +143,16 @@ int main(int argc, char **argv)
     gets_(s, "in_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "input reads +0.0 dB, got %s", b);
     gets_(s, "color_display", b, sizeof b); CHECK(strstr(b, "0") && strstr(b, "%"), "color reads a percentage, got %s", b);
     gets_(s, "out_gain_display", b, sizeof b); CHECK(!strcmp(b, "+0.0 dB"), "output reads +0.0 dB, got %s", b);
+
+    printf("the live waveform's page markers\n");
+    {
+        void *u = E->create(NULL);
+        int ts = frame(s, "tag", 64), tu = frame(u, "tag", 64);
+        CHECK(ts != tu, "two instances, two page markers (%d, %d)", ts, tu);
+        setp(u, "tag", "0.5");
+        CHECK(frame(u, "tag", 64) == tu, "the host cannot move the marker");
+        E->destroy(u);
+    }
     CHECK(frame(s, "kv_in_i", 87) == 62 && frame(s, "kv_in_d", 11) == 0 && frame(s, "kv_out_i", 87) == 62, "the gain pictures read 0.0 dB");
     CHECK(frame(s, "in_db_i", 87) == 0 && frame(s, "in_db_t", 11) == 10, "the IN number reads -inf before any sound");
 
@@ -106,18 +161,26 @@ int main(int argc, char **argv)
     setp(s, "brick", "277"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "30"), "step 277 = 30, got %s", b);
     CHECK(frame(s, "anim_pose", POSE_N) == SCARED, "30 bricks: the scared pose");
     static const int ROW_N[7] = { 4, 5, 4, 5, 4, 4, 4 };
-    for (int k = 1; k <= 7; k++) { char key[24]; snprintf(key, sizeof key, "anim_row%02d", k); CHECK(frame(s, key, 12) == ROW_N[k - 1], "30 bricks: row %d full", k); }
+    for (int k = 1; k <= 7; k++) { char key[24]; snprintf(key, sizeof key, "anim_row%02d", k); CHECK(frame(s, key, 14) == ROW_N[k - 1], "30 bricks: row %d full", k); }
     CHECK(getd(s, "anim_row08") == 0.0, "30 bricks: row 8 empty");
+#if BIG_SPLIT == 56   /* the 1.3.4 test: one strip, counts 0..55 */
+    CHECK(frame(s, "bigknob_a", 57) == 31 && frame(s, "bigknob_b", 57) == 0, "30 bricks: the one strip, frame 31");
+#else
     CHECK(frame(s, "bigknob_a", 29) == 0 && frame(s, "bigknob_b", 29) == 3, "30 bricks: the knob's second strip, frame 3");
+#endif
     CHECK(frame(s, "kv_brick", 56) == 30, "30 bricks: the value picture");
     setp(s, "brick", "276"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "29"), "step 276 = 29, got %s", b);
-    CHECK(frame(s, "anim_pose", POSE_N) == 7 && frame(s, "anim_row07", 12) == 3 && getd(s, "anim_row08") == 0.0,
+    CHECK(frame(s, "anim_pose", POSE_N) == 7 && frame(s, "anim_row07", 14) == 3 && getd(s, "anim_row08") == 0.0,
           "29 bricks: the last standing pose, row 7 three bricks");
+#if BIG_SPLIT == 56
+    CHECK(frame(s, "bigknob_a", 57) == 30 && frame(s, "bigknob_b", 57) == 0, "29 bricks: the one strip, frame 30");
+#else
     CHECK(frame(s, "bigknob_a", 29) == 0 && frame(s, "bigknob_b", 29) == 2, "29 bricks: knob strip b frame 2");
+#endif
     setp(s, "brick", "33");
-    CHECK(frame(s, "anim_pose", POSE_N) == 1 && frame(s, "anim_row01", 12) == 3, "3 bricks: still frame1, three bricks");
+    CHECK(frame(s, "anim_pose", POSE_N) == 1 && frame(s, "anim_row01", 14) == 3, "3 bricks: still frame1, three bricks");
     setp(s, "brick", "37");
-    CHECK(frame(s, "anim_pose", POSE_N) == 2 && frame(s, "anim_row01", 12) == 4, "4 bricks: the second pose, row 1 full");
+    CHECK(frame(s, "anim_pose", POSE_N) == 2 && frame(s, "anim_row01", 14) == 4, "4 bricks: the second pose, row 1 full");
     setf(s, "brick", 0.0);
     CHECK(frame(s, "anim_pose", POSE_N) == 1 && getd(s, "anim_row01") == 0.0 && getd(s, "anim_top") == 0.0, "0 bricks: frame1");
     CHECK(frame(s, "bigknob_a", 29) == 1 && frame(s, "bigknob_b", 29) == 0, "0 bricks: knob strip a frame 1");
@@ -126,22 +189,15 @@ int main(int argc, char **argv)
     setp(s, "brick", "9"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "0"), "step 9 = 0, got %s", b);
     setp(s, "brick", "10"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "1"), "step 10 = 1 (9.209 steps a brick), got %s", b);
     setp(s, "brick", "511"); gets_(s, "brick_display", b, sizeof b); CHECK(!strcmp(b, "55") && getd(s, "brick") == 511.0, "top step 511 = 55, got %s", b);
-    CHECK(frame(s, "anim_pose", POSE_N) == 0 && frame(s, "anim_top", 4) == 1 && getd(s, "anim_row13") == 0.0 && frame(s, "anim_row12", 12) == 4,
+    CHECK(frame(s, "anim_pose", POSE_N) == 0 && frame(s, "anim_top", 4) == 1 && getd(s, "anim_row13") == 0.0 && frame(s, "anim_row12", 14) == 4,
           "55 bricks: frame3 (the top layer, no pose, row 13 under it hidden)");
     setp(s, "brick", "498");
-    CHECK(frame(s, "anim_pose", POSE_N) == SCARED && frame(s, "anim_row13", 12) == 3 && getd(s, "anim_top") == 0.0, "54 bricks: row 13 three");
+    CHECK(frame(s, "anim_pose", POSE_N) == SCARED && frame(s, "anim_row13", 14) == 3 && getd(s, "anim_top") == 0.0, "54 bricks: row 13 three");
     CHECK(frame(s, "kv_brick", 56) == 54, "54 bricks: the value picture");
     unsigned rev0 = (unsigned)getd(s, "display_rev");
-    setf(s, "color", 1.0);
-    CHECK(frame(s, "bg_a", 8) == 7 && frame(s, "bg_b", 10) == 0 && (unsigned)getd(s, "display_rev") != rev0,
-          "COLOR full: the opaque rainbow, display_rev moved");
-    double worst = 0;
-    for (int k = 1; k < 97; k++) {                             /* the rainbow's opacity follows COLOR closely */
-        setf(s, "color", k / 100.0);
-        double u = frame(s, "bg_a", 8) + frame(s, "bg_b", 10) / 10.0, t = 1.0 - pow(0.605963, u);
-        if (fabs(t - k / 100.0) > worst) worst = fabs(t - k / 100.0);
-    }
-    CHECK(worst < 0.03, "COLOR 1..96 %%: the two layers within %.3f of it", worst);
+    setf(s, "color", 1.0);                                      /* 1.3.1: the page stays the rainbow; COLOR shows on its knob */
+    CHECK(frame(s, "bg_a", 8) == 0 && frame(s, "bg_b", 10) == 0 && frame(s, "kv_color", 101) == 100 &&
+          (unsigned)getd(s, "display_rev") != rev0, "COLOR full: no background frames, the value picture moved");
     setf(s, "color", 0.5);
     CHECK(frame(s, "kv_color", 101) == 50, "COLOR 50 %%: the value picture");
     int last = -1, mono = 1;
@@ -172,7 +228,7 @@ int main(int argc, char **argv)
     setp(t, "state", b);
     CHECK(getd(t, "brick") == 153.0 && fabs(getd(t, "color") - 0.6) < 1e-6 && fabs(getd(t, "in_gain") - 0.75) < 1e-6
           && fabs(getd(t, "out_gain") - 0.7) < 1e-6, "state round trip: %s", b);
-    CHECK(frame(t, "anim_row04", 12) == frame(s, "anim_row04", 12), "state: the pictures follow");
+    CHECK(frame(t, "anim_row04", 14) == frame(s, "anim_row04", 14), "state: the pictures follow");
     CHECK(!strstr(b, "kv_") && !strstr(b, "dsp_") && !strstr(b, "m_in") && !strstr(b, "diag"), "state: only the knobs");
     E->destroy(t);
     E->destroy(s);
